@@ -1,0 +1,107 @@
+[
+  {
+    "type": "function",
+    "name": "resolve_symbol",
+    "description": "Turn a company name, short form or uncertain symbol into the exact exchange symbol. Call this first whenever the user names a company; the other tools accept only the symbol it returns. If it returns ambiguous_symbol, ask the user which company they mean; don't pick one yourself. If it returns unknown_symbol, the company isn't in the research universe: say so, and offer any suggestions it gives. When matched_by is alias or name, tell the user which company you took them to mean.",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "description": "A company name, short form or symbol, e.g. \"Infosys\", \"HUL\", \"tcs\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "get_company_profile",
+    "description": "A company's sector, industry, latest closing price, and how much price and financial history is stored. Use it to orient yourself before analysing a company, or to answer what it does and what it trades at. It has no financials or returns: use get_financial_summary and get_price_summary for those.",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "description": "Exchange symbol from resolve_symbol, e.g. \"TCS.NS\". Not a company name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "symbol"
+      ],
+      "type": "object"
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "get_financial_summary",
+    "description": "Reported financials for the most recent periods, newest first: revenue, net income, EBIT, EPS, total debt, equity, total assets and current liabilities, and for annual periods ROE, ROCE, D/E, P/E and P/B. There are no margins or cash flows; you may compute a margin from the figures given, and say that you did. Money is in ₹ crore; fractions are 0.2 = 20%. Ratios are annual only, so ask for annual periods when you need them. Every missing value carries a reason: quote it rather than estimating a number. Mention any caveats when you use the numbers they affect. Not for share price performance: use get_price_summary.",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "description": "Exchange symbol from resolve_symbol, e.g. \"TCS.NS\". Not a company name.",
+          "type": "string"
+        },
+        "period_type": {
+          "description": "annual for ratios and the long-term picture (use this by default); quarterly for recent momentum.",
+          "enum": [
+            "annual",
+            "quarterly"
+          ],
+          "type": "string"
+        },
+        "periods": {
+          "description": "How many of the most recent periods to return; 4 unless the user asks for more.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "symbol",
+        "period_type",
+        "periods"
+      ],
+      "type": "object"
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "get_price_summary",
+    "description": "How the share price behaved over a look-back window: price return (share price only), total return (with dividends: what a shareholder earned), CAGR for windows of a year or more, high, low, drawdown from the high, and annualised volatility. Fractions are 0.2 = 20%. If period_covered differs from period_requested, the history is shorter than asked: say so. Not for valuation (P/E): use get_financial_summary.",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "description": "Exchange symbol from resolve_symbol, e.g. \"TCS.NS\". Not a company name.",
+          "type": "string"
+        },
+        "period": {
+          "description": "Look-back window ending on the latest trading day; 1y unless the user asks otherwise.",
+          "enum": [
+            "1m",
+            "3m",
+            "6m",
+            "1y",
+            "3y",
+            "5y"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "symbol",
+        "period"
+      ],
+      "type": "object"
+    },
+    "strict": true
+  }
+]

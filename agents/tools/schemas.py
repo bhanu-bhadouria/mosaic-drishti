@@ -90,9 +90,14 @@ class ToolResult(StrictModel):
 class ToolError(StrictModel):
     """Returned instead of a result when a tool can't answer. Tools never raise to the LLM."""
 
-    error: Literal["unknown_symbol", "ambiguous_symbol", "no_data", "invalid_input"] = (
-        Field(description="What kind of failure this is.")
-    )
+    error: Literal[
+        "unknown_symbol",
+        "ambiguous_symbol",
+        "no_data",
+        "invalid_input",
+        "unknown_tool",
+        "internal_error",
+    ] = Field(description="What kind of failure this is.")
     message: str = Field(description="What went wrong, in plain words.")
     suggestions: list[str] = Field(
         default_factory=list,
