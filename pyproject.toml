@@ -41,6 +41,13 @@ dev = [
     "pytest-cov (>=7.1.0,<8.0.0)",
     "pandas-stubs (>=3.0.0.260204,<4.0.0.0)"
 ]
+notebooks = [
+    "tiktoken (>=0.14.0,<0.15.0)"
+]
+
+# Only for notebooks/exploration; install with: poetry install --with notebooks
+[tool.poetry.group.notebooks]
+optional = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
