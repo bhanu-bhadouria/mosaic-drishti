@@ -87,3 +87,24 @@ def resolve_symbol(query: str) -> SymbolMatch | ToolError:
         message=f"'{query.strip()}' isn't in the research universe; check the spelling.",
         suggestions=suggestions,
     )
+
+
+def require_symbol(query: str) -> str | ToolError:
+    """For data tools: accept a symbol (any case, spaces, with or without .NS), nothing else.
+
+    Name matching happens only in resolve_symbol, where matched_by is reported. A data
+    tool that resolved names itself would hide a wrong guess inside a result that
+    looks authoritative, so a name gets an error telling the LLM to resolve first.
+    """
+    result = resolve_symbol(query)
+    if isinstance(result, ToolError):
+        return result
+    if result.matched_by == "symbol":
+        return result.symbol
+    return ToolError(
+        error="invalid_input",
+        message=(
+            f"'{query.strip()}' is not a symbol. Call resolve_symbol first, tell the user "
+            "which company it matched, then call this tool with the symbol it returns."
+        ),
+    )

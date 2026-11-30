@@ -3,7 +3,7 @@
 import pytest
 
 from agents.tools.schemas import ToolError
-from agents.tools.symbols import SymbolMatch, resolve_symbol
+from agents.tools.symbols import SymbolMatch, require_symbol, resolve_symbol
 from data.universe import ALIASES, NIFTY_50
 
 
@@ -59,3 +59,27 @@ def test_empty_input_is_invalid(query):
 def test_aliases_only_point_into_the_universe():
     assert set(ALIASES.values()) <= set(NIFTY_50)
     assert all(alias == alias.upper() for alias in ALIASES)
+
+
+# ── require_symbol: data tools accept symbols only ───────────────────────────
+
+
+@pytest.mark.parametrize("query", ["TCS.NS", "tcs.ns", " TCS.NS ", "tcs"])
+def testrequire_symbol_accepts_any_form_of_a_symbol(query):
+    assert require_symbol(query) == "TCS.NS"
+
+
+@pytest.mark.parametrize("query", ["tata consultancy", "HUL"])
+def testrequire_symbol_sends_names_and_aliases_to_resolve_symbol(query):
+    result = require_symbol(query)
+    assert isinstance(result, ToolError)
+    assert result.error == "invalid_input"
+    assert "resolve_symbol" in result.message
+    # No hidden guess: the LLM must resolve the name and report what it matched
+    assert result.suggestions == []
+
+
+def testrequire_symbol_passes_through_resolve_symbol_errors():
+    result = require_symbol("TSC")
+    assert result.error == "unknown_symbol"
+    assert "TCS.NS (Tata Consultancy Services)" in result.suggestions
