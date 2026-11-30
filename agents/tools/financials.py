@@ -10,6 +10,7 @@ Core and shell: _financial_summary(session, ...) is what the tests call;
 get_financial_summary(...) opens a read-only session around it.
 """
 
+import logging
 from collections.abc import Callable
 from datetime import date
 from typing import Literal
@@ -18,7 +19,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agents.tools.caveats import SECTOR_UNKNOWN
+from agents.tools.caveats import SECTOR_UNKNOWN, caveats_for
 from agents.tools.fiscal import fiscal_label
 from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT
 from agents.tools.schemas import (
@@ -32,6 +33,8 @@ from agents.tools.schemas import (
 from agents.tools.symbols import require_symbol
 from data.database import get_read_session
 from data.schemas.models import FinancialData, Stock
+
+logger = logging.getLogger(__name__)
 
 MIN_PERIODS, MAX_PERIODS = 1, 8
 
@@ -134,6 +137,18 @@ def _period(row: FinancialData) -> QuarterlyPeriod:
     if row.period_type == "quarterly":
         return QuarterlyPeriod(**fields)
     ratio_notes = row.ratio_notes or {}
+    for col in _RATIOS:
+        if getattr(row, col) is None and col not in ratio_notes:
+            # Should never happen after a full re-ingest: old rows survived, or a code
+            # path stored ratios without notes. Better to hear it from the logs.
+            logger.warning(
+                "financial_data id=%s (%s %s): %s is NULL with no ratio note; "
+                "returning the 'reason not recorded' fallback",
+                row.id,
+                row.period_type,
+                row.period_date,
+                col,
+            )
     return AnnualPeriod(
         **fields,
         **{
@@ -188,9 +203,17 @@ def _financial_summary(
             ),
         )
 
+    caveats = [SECTOR_UNKNOWN] if stock.sector is None else []
+    caveats += caveats_for(
+        stock.symbol,
+        stock.sector,
+        fields=[*_RAW, *_RATIOS] if period_type == "annual" else [*_RAW],
+        period_ends=[row.period_date for row in rows],
+    )
+
     return FinancialSummary(
         as_of=stock.updated_at,
-        caveats=[SECTOR_UNKNOWN] if stock.sector is None else [],
+        caveats=caveats,
         symbol=stock.symbol,
         name=stock.name,
         period_type=period_type,

@@ -1,8 +1,122 @@
-"""Caveats shared by more than one tool, so their wording stays identical."""
+"""
+Caveats: known data issues, as structured data the tools attach automatically.
 
-from agents.tools.schemas import Caveat
+docs/data_known_issues.md is the human record; KNOWN_ISSUES below holds the open
+issues and sector facts from it, so each result carries the warnings that apply
+to exactly its stock, sector, fields and periods. Resolved issues stay out.
+A test checks every code here is documented there.
+"""
+
+from datetime import date
+
+from pydantic import Field
+
+from agents.tools.schemas import Caveat, StrictModel
+from data.ingestion.ratios import FINANCIAL_SECTORS
 
 SECTOR_UNKNOWN = Caveat(
     code="sector_unknown",
     message="Sector unknown; D/E and ROCE were not computed for this stock.",
 )
+
+
+class KnownIssue(StrictModel):
+    """One known data issue and the results it applies to.
+
+    A None constraint means "any". If the stock's sector is unknown, an issue
+    constrained by sector doesn't apply: we can't confirm it does.
+    """
+
+    code: str
+    message: str
+    symbols: set[str] | None = None
+    sectors: set[str] | None = None
+    excluded_sectors: set[str] | None = None
+    fields: set[str] = Field(description="Stored field names the issue concerns.")
+    from_period: date | None = None
+    to_period: date | None = None
+
+    def applies(self, symbol: str, sector: str | None, fields, period_ends) -> bool:
+        return (
+            (self.symbols is None or symbol in self.symbols)
+            and self._matches_sector(sector)
+            and bool(self.fields & set(fields))
+            and self._matches_periods(period_ends)
+        )
+
+    def _matches_sector(self, sector: str | None) -> bool:
+        if self.sectors is None and self.excluded_sectors is None:
+            return True
+        if sector is None:  # can't confirm the issue applies
+            return False
+        included = self.sectors is None or sector in self.sectors
+        excluded = self.excluded_sectors is not None and sector in self.excluded_sectors
+        return included and not excluded
+
+    def _matches_periods(self, period_ends) -> bool:
+        """True if any returned period falls in the issue's window (or it has none)."""
+        if self.from_period is None and self.to_period is None:
+            return True
+        return any(
+            (self.from_period is None or d >= self.from_period)
+            and (self.to_period is None or d <= self.to_period)
+            for d in period_ends
+        )
+
+
+# Order here is the order caveats appear in results
+KNOWN_ISSUES = [
+    KnownIssue(
+        code="hdfc_equity_unverified",
+        message=(
+            "Shareholders' equity jumped about 2.4× after the July 2023 merger with HDFC Ltd, "
+            "and may include minority interests or reflect the mid-year merger, so ROE and "
+            "P/B may be understated. Not yet checked against the annual report."
+        ),
+        symbols={"HDFCBANK.NS"},
+        fields={"stockholders_equity", "roe", "pb_ratio"},
+        from_period=date(2024, 3, 31),
+    ),
+    KnownIssue(
+        code="financial_sector_fields",
+        message=(
+            "Banks and lenders don't report EBIT or current liabilities, and leverage ratios "
+            "(D/E, ROCE) aren't meaningful for them, so these fields are expected to be empty."
+        ),
+        sectors=FINANCIAL_SECTORS,
+        fields={"ebit", "current_liabilities", "debt_to_equity", "roce"},
+    ),
+    KnownIssue(
+        code="leases_in_total_debt",
+        message=(
+            "Total debt includes lease liabilities (Ind AS 116), so a company with almost "
+            "no borrowing can still show a small D/E."
+        ),
+        excluded_sectors=FINANCIAL_SECTORS,
+        fields={"total_debt", "debt_to_equity"},
+    ),
+    KnownIssue(
+        code="tcs_fy2026_price_unverified",
+        message=(
+            "The 31 March 2026 closing price hasn't been checked against NSE yet, and the "
+            "drop in FY2026 P/E (and P/B) depends on it."
+        ),
+        symbols={"TCS.NS"},
+        fields={"pe_ratio", "pb_ratio"},
+        from_period=date(2026, 3, 31),
+        to_period=date(2026, 3, 31),
+    ),
+]
+
+
+def caveats_for(
+    symbol: str, sector: str | None, fields, period_ends, issues=KNOWN_ISSUES
+) -> list[Caveat]:
+    """The known issues that apply to this result, in registry order, no duplicates."""
+    found: dict[str, Caveat] = {}
+    for issue in issues:
+        if issue.code not in found and issue.applies(
+            symbol, sector, fields, period_ends
+        ):
+            found[issue.code] = Caveat(code=issue.code, message=issue.message)
+    return list(found.values())

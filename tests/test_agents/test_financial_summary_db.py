@@ -12,7 +12,7 @@ from agents.tools.financials import (
     QuarterlyPeriod,
     _financial_summary,
 )
-from agents.tools.reasons import NOT_REPORTED, REASON_TEXT
+from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT
 from agents.tools.schemas import ToolError
 from data.ingestion.financials_ingestion import store_financials
 from data.ingestion.price_ingestion import store_prices
@@ -103,7 +103,11 @@ def test_bank_de_gets_the_financial_sector_sentence(db_session):
     _ingest(db_session, "HDFCBANK.NS", bank, [_period("annual", FY26)])
     result = _financial_summary(db_session, "HDFCBANK.NS")
     assert result.periods[0].debt_to_equity.reason == REASON_TEXT["financial_sector"]
-    assert result.caveats == []
+    # FY2026 is after the merger, and the stock is a bank: both registry caveats
+    assert [c.code for c in result.caveats] == [
+        "hdfc_equity_unverified",
+        "financial_sector_fields",
+    ]
 
 
 def test_quarterly_rows_have_no_ratio_fields_and_one_note(db_session, tcs):
@@ -142,7 +146,12 @@ def test_no_periods_of_that_type_is_no_data(db_session):
 def test_unknown_sector_gets_the_shared_caveat(db_session):
     _ingest(db_session, "TCS.NS", {**INFO, "sector": None}, [_period("annual", FY26)])
     result = _financial_summary(db_session, "TCS.NS")
-    assert [c.code for c in result.caveats] == ["sector_unknown"]
+    # The TCS price caveat depends on symbol and period only, so it still applies;
+    # the lease caveat needs a known non-financial sector, so it doesn't
+    assert [c.code for c in result.caveats] == [
+        "sector_unknown",
+        "tcs_fy2026_price_unverified",
+    ]
     assert result.periods[0].debt_to_equity.reason == REASON_TEXT["sector_unknown"]
 
 
@@ -150,3 +159,16 @@ def test_a_name_must_be_resolved_first(db_session, tcs):
     result = _financial_summary(db_session, "tata consultancy")
     assert result.error == "invalid_input"
     assert "resolve_symbol" in result.message
+
+
+def test_fallback_reason_is_logged(db_session, caplog):
+    # Financials stored without running update_ratios: NULL ratios, no notes
+    stock_id = upsert_stock(db_session, "TCS.NS", INFO)
+    store_financials(db_session, stock_id, pd.DataFrame([_period("annual", FY26)]))
+
+    with caplog.at_level("WARNING", logger="agents.tools.financials"):
+        result = _financial_summary(db_session, "TCS.NS")
+
+    assert result.periods[0].roe.reason == NOT_RECORDED
+    assert len(caplog.records) == 5  # one per ratio
+    assert "roe is NULL with no ratio note" in caplog.text

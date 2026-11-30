@@ -14,6 +14,8 @@ unexplained or unverified, so treat the affected values with care.
 
 ### HDFC Bank equity looks too high after the merger, so ROE looks too low
 
+- **Caveat code:** `hdfc_equity_unverified`, attached automatically to matching tool results
+  (`agents/tools/caveats.py`).
 - **Evidence:** stored `stockholders_equity` rises 2.4× from FY2023 to FY2024, while
   net income rises 26%. ROE falls from 17.0% (FY2023) to about 9% (FY2024–FY2026).
   HDFC Bank's ROE has historically been in the mid-teens.
@@ -32,6 +34,8 @@ unexplained or unverified, so treat the affected values with care.
 
 ### TCS P/E drops from 26.9 (FY2025) to 17.3 (FY2026)
 
+- **Caveat code:** `tcs_fy2026_price_unverified`, attached automatically to matching tool results
+  (`agents/tools/caveats.py`).
 - **Evidence:** EPS barely changed (134.19 → 136.01), but the 31 March close fell
   from ₹3,606 to ₹2,359. The implied share count is unchanged (3.62 bn), so it isn't
   a share-basis problem.
@@ -58,6 +62,8 @@ unexplained or unverified, so treat the affected values with care.
 
 ### Banks don't report EBIT or current liabilities
 
+- **Caveat code:** `financial_sector_fields`, attached automatically to matching tool results
+  (`agents/tools/caveats.py`).
 - `ebit` and `current_liabilities` are absent for HDFC Bank, in every period.
 - **Handling:** `fetch_financials()` turns missing labels into NaN; the columns are
   nullable. D/E and ROCE are meaningless for lenders, so `compute_ratios()` skips
@@ -73,6 +79,8 @@ unexplained or unverified, so treat the affected values with care.
 
 ### "Total Debt" includes lease obligations
 
+- **Caveat code:** `leases_in_total_debt`, attached automatically to matching tool results
+  (`agents/tools/caveats.py`).
 - TCS has essentially no borrowings, but its D/E is about 0.1: yfinance's
   "Total Debt" counts lease liabilities.
 - **Handling:** none needed; read TCS-like D/E as lease exposure, not borrowing.

@@ -12,12 +12,16 @@ from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from agents.tools.caveats import SECTOR_UNKNOWN
+from agents.tools.caveats import SECTOR_UNKNOWN, caveats_for
 from agents.tools.freshness import market_today, stale_price_caveat
 from agents.tools.schemas import Metric, ToolError, ToolResult
 from agents.tools.symbols import require_symbol
 from data.database import get_read_session
 from data.schemas.models import FinancialData, PriceHistory, Stock
+
+
+# Stored fields this result contains, for matching known issues
+PROFILE_FIELDS = ["close"]
 
 
 class CompanyProfile(ToolResult):
@@ -101,6 +105,8 @@ def _company_profile(
     stale = stale_price_caveat(last_date, today or market_today())
     if stale:
         caveats.append(stale)
+    # The profile returns no financial fields, so field-level issues don't apply
+    caveats += caveats_for(stock.symbol, stock.sector, PROFILE_FIELDS, period_ends=[])
 
     return CompanyProfile(
         as_of=stock.updated_at,
