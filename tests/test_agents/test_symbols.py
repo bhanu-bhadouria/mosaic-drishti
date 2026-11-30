@@ -83,3 +83,40 @@ def testrequire_symbol_passes_through_resolve_symbol_errors():
     result = require_symbol("TSC")
     assert result.error == "unknown_symbol"
     assert "TCS.NS (Tata Consultancy Services)" in result.suggestions
+
+
+# ── Business groups: never resolved to one company ────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "query, covered",
+    [
+        ("Tata", "TCS.NS (Tata Consultancy Services)"),
+        ("bajaj", "BAJFINANCE.NS (Bajaj Finance)"),
+    ],
+)
+def test_group_name_is_ambiguous_even_with_one_match(query, covered):
+    result = resolve_symbol(query)
+    assert isinstance(result, ToolError)
+    assert result.error == "ambiguous_symbol"
+    assert result.suggestions == [covered]
+    assert f"only {covered} is in the research universe" in result.message
+
+
+def test_group_with_no_covered_company_is_unknown():
+    result = resolve_symbol("Adani")
+    assert result.error == "unknown_symbol"
+    assert "none of its companies" in result.message
+
+
+@pytest.mark.parametrize(
+    "query, symbol",
+    [("Tata Consultancy", "TCS.NS"), ("Bajaj Finance", "BAJFINANCE.NS")],
+)
+def test_a_specific_group_company_still_matches(query, symbol):
+    result = resolve_symbol(query)
+    assert (result.symbol, result.matched_by) == (symbol, "name")
+
+
+def test_reliance_is_not_a_group():
+    assert resolve_symbol("Reliance").symbol == "RELIANCE.NS"

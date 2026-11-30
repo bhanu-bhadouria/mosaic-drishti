@@ -39,6 +39,12 @@ ALIASES = {
     "L&T": "LT.NS",
 }
 
+# Business groups with many listed companies, most outside the universe. A query
+# that is exactly a group name is ambiguous even if only one group company is
+# covered: "Tata" could mean Tata Motors or Tata Steel, not just TCS.
+# Not "reliance": Reliance Industries is what people mean by it.
+BUSINESS_GROUPS = {"tata", "bajaj", "adani", "birla", "mahindra"}
+
 
 def get_all_tickers() -> list[str]:
     """Return list of all ticker symbols in the universe."""

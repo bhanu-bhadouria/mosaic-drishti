@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import Field
 
 from agents.tools.schemas import ToolError, ToolResult
-from data.universe import ALIASES, NIFTY_50
+from data.universe import ALIASES, BUSINESS_GROUPS, NIFTY_50
 
 SUFFIX = ".NS"
 
@@ -64,6 +64,26 @@ def resolve_symbol(query: str) -> SymbolMatch | ToolError:
 
     # 4. Part of a company name: one match is an answer, several need the user to choose
     in_name = [s for s, name in NIFTY_50.items() if q.casefold() in name.casefold()]
+
+    # A business group name is never resolved to one company, even if only one of
+    # its companies is in the universe: the user may mean one that isn't
+    if q.casefold() in BUSINESS_GROUPS:
+        group = query.strip()
+        if not in_name:
+            return ToolError(
+                error="unknown_symbol",
+                message=f"'{group}' is a business group, and none of its companies is in the research universe.",
+            )
+        covered = ", ".join(_label(s) for s in in_name)
+        return ToolError(
+            error="ambiguous_symbol",
+            message=(
+                f"'{group}' is a business group with many listed companies; only {covered} "
+                "is in the research universe. Ask which company is meant."
+            ),
+            suggestions=[_label(s) for s in in_name],
+        )
+
     if len(in_name) == 1:
         return _match(in_name[0], "name")
     if in_name:

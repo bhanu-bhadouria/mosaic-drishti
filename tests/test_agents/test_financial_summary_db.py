@@ -1,0 +1,152 @@
+"""get_financial_summary against the Postgres test database (rolled back per test)."""
+
+from datetime import date
+
+import pandas as pd
+import pytest
+
+from agents.tools.financials import (
+    QUARTERLY_NOTE,
+    AnnualPeriod,
+    FinancialSummary,
+    QuarterlyPeriod,
+    _financial_summary,
+)
+from agents.tools.reasons import NOT_REPORTED, REASON_TEXT
+from agents.tools.schemas import ToolError
+from data.ingestion.financials_ingestion import store_financials
+from data.ingestion.price_ingestion import store_prices
+from data.ingestion.ratios import update_ratios
+from data.ingestion.stocks import upsert_stock
+
+pytestmark = pytest.mark.integration
+
+FY24, FY25, FY26 = date(2024, 3, 31), date(2025, 3, 31), date(2026, 3, 31)
+INFO = {"name": "X", "sector": "Technology", "industry": "IT", "exchange": "NSE"}
+
+
+def _period(period_type, period_date, notes=None, **overrides):
+    """A validated-shape row; ebit is deliberately unreported (NaN, no note)."""
+    row = {
+        "period_type": period_type,
+        "period_date": period_date,
+        "revenue": 2_670_210_000_000.0,  # ₹2,67,021 crore
+        "net_income": 100.0,
+        "eps": 10.0,
+        "ebit": float("nan"),
+        "total_debt": 100.0,
+        "stockholders_equity": 500.0,
+        "total_assets": 1000.0,
+        "current_liabilities": 200.0,
+        "validation_notes": notes,
+    }
+    return {**row, **overrides}
+
+
+def _ingest(session, symbol, info, periods):
+    """Store a stock, a close of 200 on each period end, its periods, and its ratios."""
+    stock_id = upsert_stock(session, symbol, info)
+    prices = [
+        {"date": p["period_date"], "open_price": 200.0, "high": 200.0, "low": 200.0}
+        | {"close": 200.0, "adjusted_close": 200.0, "volume": 1.0}
+        for p in periods
+    ]
+    store_prices(session, stock_id, pd.DataFrame(prices))
+    store_financials(session, stock_id, pd.DataFrame(periods))
+    update_ratios(session, stock_id)
+    return stock_id
+
+
+@pytest.fixture
+def tcs(db_session):
+    _ingest(
+        db_session,
+        "TCS.NS",
+        INFO,
+        [
+            _period("annual", FY24),
+            _period("annual", FY25, notes={"eps": "eps_mismatch"}, eps=float("nan")),
+            _period("annual", FY26),
+            _period("quarterly", date(2025, 12, 31)),
+            _period("quarterly", FY26),
+        ],
+    )
+
+
+def test_annual_rows_carry_values_and_recorded_reasons(db_session, tcs):
+    result = _financial_summary(db_session, "TCS.NS", "annual", 4)
+
+    assert isinstance(result, FinancialSummary)
+    assert [p.period_label for p in result.periods] == ["FY2026", "FY2025", "FY2024"]
+    assert (result.periods_requested, result.periods_available) == (4, 3)
+    assert result.note is None
+    assert all(isinstance(p, AnnualPeriod) for p in result.periods)
+
+    fy26, fy25 = result.periods[0], result.periods[1]
+    assert (fy26.revenue_crore.value, fy26.revenue_crore.unit) == (
+        267021.0,
+        "INR_crore",
+    )
+    assert (fy26.roe.value, fy26.roe.unit) == (0.2, "fraction")
+    assert (fy26.pe_ratio.value, fy26.pe_ratio.unit) == (20.0, "times")
+    # A field nulled by validation: its rule's sentence
+    assert fy25.eps.reason == REASON_TEXT["eps_mismatch"]
+    # A ratio that needed it: the ratio note's sentence
+    assert fy25.pe_ratio.reason == REASON_TEXT["missing_input"]
+    # A field with no note: not reported, never a guessed reason
+    assert fy26.ebit_crore.reason == NOT_REPORTED
+    assert fy26.roce.reason == REASON_TEXT["missing_input"]
+
+
+def test_bank_de_gets_the_financial_sector_sentence(db_session):
+    bank = {**INFO, "sector": "Financial Services"}
+    _ingest(db_session, "HDFCBANK.NS", bank, [_period("annual", FY26)])
+    result = _financial_summary(db_session, "HDFCBANK.NS")
+    assert result.periods[0].debt_to_equity.reason == REASON_TEXT["financial_sector"]
+    assert result.caveats == []
+
+
+def test_quarterly_rows_have_no_ratio_fields_and_one_note(db_session, tcs):
+    result = _financial_summary(db_session, "TCS.NS", "quarterly", 4)
+
+    assert result.note == QUARTERLY_NOTE
+    assert [p.period_label for p in result.periods] == ["Q4 FY2026", "Q3 FY2026"]
+    assert all(type(p) is QuarterlyPeriod for p in result.periods)
+    dumped = result.model_dump(mode="json")["periods"][0]
+    assert not {"roe", "roce", "debt_to_equity", "pe_ratio", "pb_ratio"} & set(dumped)
+
+
+def test_periods_limits_rows_newest_first(db_session, tcs):
+    result = _financial_summary(db_session, "TCS.NS", "annual", 2)
+    assert [p.period_end for p in result.periods] == [FY26, FY25]
+    assert result.periods_available == 2
+
+
+@pytest.mark.parametrize(
+    "period_type, periods",
+    [("annual", 0), ("annual", 9), ("annual", True), ("monthly", 4)],
+)
+def test_invalid_arguments(db_session, tcs, period_type, periods):
+    result = _financial_summary(db_session, "TCS.NS", period_type, periods)
+    assert isinstance(result, ToolError)
+    assert result.error == "invalid_input"
+
+
+def test_no_periods_of_that_type_is_no_data(db_session):
+    _ingest(db_session, "INFY.NS", INFO, [_period("annual", FY26)])
+    result = _financial_summary(db_session, "INFY.NS", "quarterly")
+    assert result.error == "no_data"
+    assert "make ingest SYMBOLS=INFY.NS" in result.message
+
+
+def test_unknown_sector_gets_the_shared_caveat(db_session):
+    _ingest(db_session, "TCS.NS", {**INFO, "sector": None}, [_period("annual", FY26)])
+    result = _financial_summary(db_session, "TCS.NS")
+    assert [c.code for c in result.caveats] == ["sector_unknown"]
+    assert result.periods[0].debt_to_equity.reason == REASON_TEXT["sector_unknown"]
+
+
+def test_a_name_must_be_resolved_first(db_session, tcs):
+    result = _financial_summary(db_session, "tata consultancy")
+    assert result.error == "invalid_input"
+    assert "resolve_symbol" in result.message

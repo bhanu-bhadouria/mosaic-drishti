@@ -33,12 +33,13 @@ def inr_to_crore(value: float | Decimal | None) -> float | None:
     return rupees / RUPEES_PER_CRORE
 
 
-class _Model(BaseModel):
-    # A misspelled field is an error, not silently dropped
+class StrictModel(BaseModel):
+    """Base for every model the tools return: a misspelled field is an error, not dropped."""
+
     model_config = ConfigDict(extra="forbid")
 
 
-class Metric(_Model):
+class Metric(StrictModel):
     """One number with its unit. If the number is unavailable, reason says why.
 
     Exactly one of value and reason is set, so a missing number always comes
@@ -61,7 +62,7 @@ class Metric(_Model):
         return self
 
 
-class Caveat(_Model):
+class Caveat(StrictModel):
     """A known data issue that affects this result. Mention it when using the numbers."""
 
     code: str = Field(description='Stable identifier, e.g. "hdfc_equity_unverified".')
@@ -70,7 +71,7 @@ class Caveat(_Model):
     )
 
 
-class ToolResult(_Model):
+class ToolResult(StrictModel):
     """Base for every successful tool result.
 
     as_of says how fresh the data is (None if the result doesn't depend on stored
@@ -86,7 +87,7 @@ class ToolResult(_Model):
     )
 
 
-class ToolError(_Model):
+class ToolError(StrictModel):
     """Returned instead of a result when a tool can't answer. Tools never raise to the LLM."""
 
     error: Literal["unknown_symbol", "ambiguous_symbol", "no_data", "invalid_input"] = (

@@ -12,8 +12,9 @@ from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from agents.tools.caveats import SECTOR_UNKNOWN
 from agents.tools.freshness import market_today, stale_price_caveat
-from agents.tools.schemas import Caveat, Metric, ToolError, ToolResult
+from agents.tools.schemas import Metric, ToolError, ToolResult
 from agents.tools.symbols import require_symbol
 from data.database import get_read_session
 from data.schemas.models import FinancialData, PriceHistory, Stock
@@ -96,12 +97,7 @@ def _company_profile(
 
     caveats = []
     if stock.sector is None:
-        caveats.append(
-            Caveat(
-                code="sector_unknown",
-                message="Sector unknown; D/E and ROCE were not computed for this stock.",
-            )
-        )
+        caveats.append(SECTOR_UNKNOWN)
     stale = stale_price_caveat(last_date, today or market_today())
     if stale:
         caveats.append(stale)
