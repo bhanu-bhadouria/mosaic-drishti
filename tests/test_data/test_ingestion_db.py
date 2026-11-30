@@ -44,6 +44,7 @@ def _valid_financials(**overrides) -> pd.DataFrame:
         "stockholders_equity": 500.0,
         "total_assets": 1000.0,
         "current_liabilities": 200.0,
+        "validation_notes": None,
     }
     return pd.DataFrame([{**row, **overrides}])
 
@@ -174,3 +175,43 @@ def test_ingest_ticker_is_partial_when_financials_fail(
     assert (result.prices_written, result.financials_written) == (100, 0)
     assert db_session.scalar(select(func.count()).select_from(PriceHistory)) == 100
     assert db_session.scalar(select(func.count()).select_from(FinancialData)) == 0
+
+
+# ── Notes: why a value is NULL, stored with the NULL ──────────────────────────
+
+
+def test_validation_notes_round_trip_and_clean_rerun_clears_them(db_session):
+    stock_id = upsert_stock(db_session, "TCS.NS", TCS_INFO)
+    nulled = _valid_financials(
+        eps=float("nan"), validation_notes={"eps": "eps_mismatch"}
+    )
+    store_financials(db_session, stock_id, nulled)
+    stored = _stored(db_session, FinancialData.validation_notes, stock_id)
+    assert stored == {"eps": "eps_mismatch"}  # read back as a dict
+
+    store_financials(db_session, stock_id, _valid_financials())  # a clean re-run
+    assert _stored(db_session, FinancialData.validation_notes, stock_id) is None
+    is_sql_null = select(FinancialData.validation_notes.is_(None))
+    assert db_session.scalar(is_sql_null)  # SQL NULL, not the JSON value null
+
+
+def test_ratio_notes_are_written_and_cleared(db_session):
+    stock_id = upsert_stock(db_session, "TCS.NS", TCS_INFO)
+    price = {"date": FY26, "open_price": 200.0, "high": 200.0, "low": 200.0}
+    store_prices(
+        db_session,
+        stock_id,
+        pd.DataFrame(
+            [{**price, "close": 200.0, "adjusted_close": 200.0, "volume": 1.0}]
+        ),
+    )
+    store_financials(db_session, stock_id, _valid_financials(eps=float("nan")))
+    update_ratios(db_session, stock_id)
+    assert _stored(db_session, FinancialData.ratio_notes, stock_id) == {
+        "pe_ratio": "missing_input",
+        "pb_ratio": "missing_input",
+    }
+
+    store_financials(db_session, stock_id, _valid_financials())  # EPS back
+    update_ratios(db_session, stock_id)
+    assert _stored(db_session, FinancialData.ratio_notes, stock_id) is None

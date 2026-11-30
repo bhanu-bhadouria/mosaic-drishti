@@ -9,10 +9,12 @@ All ratios are stored as fractions (ROE 0.4823, not 48.23); the display layer
 formats them as percentages. Never multiply by 100 here.
 """
 
+import numpy as np
 import pandas as pd
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from data.ingestion import reason_codes as rc
 from data.ingestion.convert import to_decimal
 from data.schemas.models import FinancialData, PriceHistory, Stock
 
@@ -43,8 +45,10 @@ def compute_ratios(
     is_financial: None (sector unknown) is treated like True, so a bank whose
     sector lookup failed never gets a meaningless D/E or ROCE.
 
-    Returns id plus RATIO_COLUMNS. A ratio is NULL wherever it would be
-    meaningless; no division is ever done by zero or a negative denominator.
+    Returns id, RATIO_COLUMNS and ratio_notes. A ratio is NULL wherever it would
+    be meaningless; no division is ever done by zero or a negative denominator.
+    ratio_notes maps each NULL ratio to one reason code (see reason_codes), or is
+    None if every ratio was calculated.
     """
     values = ["net_income", "eps", "ebit", "total_debt", "stockholders_equity"]
     values += ["total_assets", "current_liabilities"]
@@ -103,7 +107,71 @@ def compute_ratios(
     # loss-making company with positive book value has a real P/B. Not a bug.
     df["pb_ratio"] = df["pe_ratio"] * df["roe"]
 
-    return df[["id", *RATIO_COLUMNS]]
+    # Why each NULL ratio is NULL. Each condition mirrors a guard in the formulas
+    # above, so the reason is decided by the same code that made the NULL. When
+    # several apply, rc.RATIO_REASON_PRIORITY picks one (e.g. a bank's NULL D/E is
+    # financial_sector, not missing_input).
+    # D/E and ROCE are NULL on every row when the sector rules them out
+    sector_reason = {}
+    if not sector_ok:
+        code = rc.FINANCIAL_SECTOR if is_financial else rc.SECTOR_UNKNOWN
+        sector_reason = {code: pd.Series(True, index=df.index)}
+    missing = {c: df[c].isna() for c in ["net_income", "eps", "ebit", "total_debt"]}
+    missing |= {"equity": equity.isna(), "capital": capital_employed.isna()}
+    roe_reasons = {
+        rc.MISSING_INPUT: missing["net_income"] | missing["equity"],
+        rc.NON_POSITIVE_EQUITY: ~equity_ok & ~missing["equity"],
+    }
+    pe_reasons = {
+        rc.MISSING_INPUT: missing["eps"] | missing["net_income"],
+        rc.LOSS_YEAR: eps <= 0,
+        rc.NO_PRICE_NEAR_PERIOD_END: price.isna(),
+        rc.SHARE_BASIS_MISMATCH: ~basis_ok,
+    }
+    reasons = {
+        "roe": roe_reasons,
+        "debt_to_equity": {
+            **sector_reason,
+            rc.MISSING_INPUT: missing["total_debt"] | missing["equity"],
+            rc.NON_POSITIVE_EQUITY: roe_reasons[rc.NON_POSITIVE_EQUITY],
+        },
+        "roce": {
+            **sector_reason,
+            rc.MISSING_INPUT: missing["ebit"] | missing["capital"],
+            rc.NON_POSITIVE_CAPITAL_EMPLOYED: ~capital_ok & ~missing["capital"],
+        },
+        "pe_ratio": pe_reasons,
+        "pb_ratio": {  # P/E x ROE: NULL if either is, so either's reasons apply
+            code: roe_reasons.get(code, False) | pe_reasons.get(code, False)
+            for code in {**roe_reasons, **pe_reasons}
+        },
+    }
+    df["ratio_notes"] = _ratio_notes(df, reasons)
+
+    return df[["id", *RATIO_COLUMNS, "ratio_notes"]]
+
+
+def _ratio_notes(df: pd.DataFrame, reasons: dict) -> list[dict | None]:
+    """One note per NULL ratio: the highest-priority reason that applies.
+
+    Raises if a ratio is NULL with no reason: an unexplained NULL is a bug.
+    """
+    codes = {}
+    for ratio, by_code in reasons.items():
+        ordered = [c for c in rc.RATIO_REASON_PRIORITY if c in by_code]
+        code = pd.Series(
+            np.select([by_code[c] for c in ordered], ordered, default=None),
+            index=df.index,
+        )
+        is_null = df[ratio].isna()
+        if (is_null & code.isna()).any():
+            raise RuntimeError(f"{ratio} is NULL with no recorded reason")
+        codes[ratio] = code.where(is_null)
+    notes = pd.DataFrame(codes)
+    return [
+        {ratio: code for ratio, code in row.items() if pd.notna(code)} or None
+        for row in notes.to_dict("records")
+    ]
 
 
 def update_ratios(session: Session, stock_id: int) -> int:
@@ -132,10 +200,15 @@ def update_ratios(session: Session, stock_id: int) -> int:
     is_financial = None if sector is None else sector in FINANCIAL_SECTORS
 
     ratios = compute_ratios(fin, prices, is_financial)
-    # All five columns for every row, None included: if a re-ingestion nulled a bad
-    # EPS, the P/E calculated from it must become NULL too, not survive stale.
+    # All five columns and their notes for every row, None included: if a
+    # re-ingestion nulled a bad EPS, the P/E calculated from it must become NULL
+    # too, not survive stale, and a cleared reason must not linger either.
     records = [
-        {"id": row["id"], **{col: to_decimal(row[col]) for col in RATIO_COLUMNS}}
+        {
+            "id": row["id"],
+            **{col: to_decimal(row[col]) for col in RATIO_COLUMNS},
+            "ratio_notes": row["ratio_notes"],
+        }
         for row in ratios.to_dict("records")
     ]
     # Bulk UPDATE by primary key: each dict's id says which row; no WHERE needed

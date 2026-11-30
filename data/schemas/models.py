@@ -21,6 +21,7 @@ from sqlalchemy import (
     func,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -130,6 +131,17 @@ class FinancialData(Base):
     # Valuation multiples (point-in-time snapshot, not live)
     pe_ratio: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     pb_ratio: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+
+    # ── Why a value is NULL (codes in data/ingestion/reason_codes.py) ──
+    # One writer each, so neither overwrites the other. none_as_null: Python None
+    # is stored as SQL NULL, not the JSON value null.
+    # A NULL raw field with no validation note means "not reported by the source".
+    validation_notes: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )  # written by store_financials, e.g. {"eps": "eps_mismatch"}
+    ratio_notes: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )  # written by update_ratios, e.g. {"debt_to_equity": "financial_sector"}
 
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 

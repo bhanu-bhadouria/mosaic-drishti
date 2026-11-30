@@ -98,3 +98,113 @@ def test_no_price_within_7_days_gives_null_pe(ratio_inputs):
     )
     assert pd.isna(r.loc[0, "pe_ratio"])
     assert r.loc[0, "roe"] == pytest.approx(0.20)
+
+
+# ── ratio_notes: why each NULL ratio is NULL ──────────────────────────────────
+
+
+def _notes(ratio_inputs, is_financial=False, prices=None, *rows):
+    fin, make_prices = ratio_inputs
+    rows = rows or ({"period_date": FY26},)
+    r = compute_ratios(
+        fin(*rows),
+        prices if prices is not None else make_prices((FY26, 200.0)),
+        is_financial,
+    )
+    return r
+
+
+def test_clean_row_has_no_notes(ratio_inputs):
+    assert _notes(ratio_inputs).loc[0, "ratio_notes"] is None
+
+
+@pytest.mark.parametrize(
+    "is_financial, code", [(True, "financial_sector"), (None, "sector_unknown")]
+)
+def test_sector_reasons(ratio_inputs, is_financial, code):
+    notes = _notes(ratio_inputs, is_financial).loc[0, "ratio_notes"]
+    assert notes == {"debt_to_equity": code, "roce": code}
+
+
+def test_bank_reports_sector_before_missing_input(ratio_inputs):
+    # Debt is missing too, but the sector rule would null D/E regardless
+    r = _notes(
+        ratio_inputs, True, None, {"period_date": FY26, "total_debt": float("nan")}
+    )
+    assert r.loc[0, "ratio_notes"]["debt_to_equity"] == "financial_sector"
+
+
+@pytest.mark.parametrize(
+    "row, expected",
+    [
+        ({"ebit": float("nan")}, {"roce": "missing_input"}),
+        (
+            {"net_income": float("nan")},
+            {
+                "roe": "missing_input",
+                "pe_ratio": "missing_input",
+                "pb_ratio": "missing_input",
+            },
+        ),
+        (
+            {"stockholders_equity": 0.0},
+            {
+                "roe": "non_positive_equity",
+                "debt_to_equity": "non_positive_equity",
+                "pb_ratio": "non_positive_equity",
+            },
+        ),
+        ({"current_liabilities": 1000.0}, {"roce": "non_positive_capital_employed"}),
+        (
+            {"net_income": -100.0, "eps": -10.0},
+            {"pe_ratio": "loss_year", "pb_ratio": "loss_year"},
+        ),
+    ],
+)
+def test_input_reasons(ratio_inputs, row, expected):
+    r = _notes(ratio_inputs, False, None, {"period_date": FY26, **row})
+    assert r.loc[0, "ratio_notes"] == expected
+
+
+def test_no_price_reason(ratio_inputs):
+    _, make_prices = ratio_inputs
+    r = _notes(ratio_inputs, False, make_prices((date(2026, 3, 1), 200.0)))
+    assert r.loc[0, "ratio_notes"] == {
+        "pe_ratio": "no_price_near_period_end",
+        "pb_ratio": "no_price_near_period_end",
+    }
+
+
+def test_share_basis_reason(ratio_inputs):
+    _, make_prices = ratio_inputs
+    r = _notes(
+        ratio_inputs,
+        False,
+        make_prices((FY25, 200.0), (FY26, 200.0)),
+        {"period_date": FY25, "eps": 20.0},
+        {"period_date": FY26, "eps": 10.0},
+    )
+    assert r["ratio_notes"].tolist() == [
+        {"pe_ratio": "share_basis_mismatch", "pb_ratio": "share_basis_mismatch"},
+        None,
+    ]
+
+
+@pytest.mark.parametrize("is_financial", [True, False, None])
+@pytest.mark.parametrize(
+    "row",
+    [
+        {},
+        {"stockholders_equity": -5.0, "eps": -1.0},
+        {
+            "net_income": float("nan"),
+            "ebit": float("nan"),
+            "current_liabilities": 2000.0,
+        },
+        {"eps": float("nan"), "total_debt": float("nan")},
+    ],
+)
+def test_every_null_ratio_has_exactly_one_note(ratio_inputs, is_financial, row):
+    r = _notes(ratio_inputs, is_financial, None, {"period_date": FY26, **row})
+    notes = r.loc[0, "ratio_notes"] or {}
+    assert set(notes) == {c for c in RATIO_COLUMNS if pd.isna(r.loc[0, c])}

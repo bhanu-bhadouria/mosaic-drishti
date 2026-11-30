@@ -49,7 +49,12 @@ unexplained or unverified, so treat the affected values with care.
   years (FY2023: 44.51 vs 88.68; FY2024: 88.66 vs 44.16), consistent with a 1:1
   bonus issue restated in some figures only.
 - **Handling:** `validate_financials()` rule `eps_mismatch` nulls both EPS values for
-  those periods; raw values are kept in its rejections. P/E and P/B are then NULL.
+  those periods; raw values are kept in its rejections, and the stored row records
+  `validation_notes = {"eps": "eps_mismatch"}`. P/E and P/B are then NULL.
+- **Update (2026-11-30): corrected upstream.** Yahoo now reports FY2023 44.51 vs
+  44.34 and FY2024 44.33 vs 44.16, so the rule no longer fires. The next ingest
+  replaced the NULLs with the corrected EPS and cleared the notes. The rule stays:
+  the same pattern can appear for another stock or another year.
 
 ### Banks don't report EBIT or current liabilities
 

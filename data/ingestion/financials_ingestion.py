@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from config.settings import settings
+from data.ingestion import reason_codes as rc
 from data.ingestion.convert import to_decimal
 from data.ingestion.exceptions import NoDataError
 from data.schemas.models import FinancialData
@@ -61,6 +62,19 @@ STORED_COLUMNS = [
     "total_assets",
     "current_liabilities",
 ]
+
+
+# Working columns that are stored under another name
+_STORED_NAME = {"eps_basic": "eps", "eps_diluted": "eps"}
+
+
+def _notes(value) -> dict | None:
+    """A validation_notes cell as stored: a non-empty dict, or None (never NaN)."""
+    if isinstance(value, dict):
+        return value or None
+    if value is None or pd.isna(value):
+        return None
+    raise TypeError(f"validation_notes must be a dict or None, not {value!r}")
 
 
 def _reshape(statement: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
@@ -128,7 +142,9 @@ def validate_financials(
     cost a period its good revenue. There's no reject-ratio threshold: with 4
     annual periods, one bad year is already 25%, which says nothing statistically.
 
-    valid has a single eps column (diluted) in place of eps_basic/eps_diluted.
+    valid has a single eps column (diluted) in place of eps_basic/eps_diluted, and a
+    validation_notes column mapping each nulled field to its rule, e.g.
+    {"eps": "eps_mismatch"}, or None if nothing was nulled.
     rejections has one row per (period, rule) with the raw values that were nulled.
     """
     basic, diluted = df["eps_basic"], df["eps_diluted"]
@@ -137,7 +153,7 @@ def validate_financials(
     # Each rule: (rows that break it, fields to null). basic > 0 because for losses
     # both EPS figures are negative, the inequalities flip, and diluted equals basic anyway.
     field_rules = {
-        "eps_mismatch": (
+        rc.EPS_MISMATCH: (
             (basic > 0)
             & (
                 (diluted > basic * EPS_DILUTED_MAX_RATIO)
@@ -145,10 +161,10 @@ def validate_financials(
             ),
             ["eps_basic", "eps_diluted"],
         ),
-        "negative_revenue": (df["revenue"] < 0, ["revenue"]),
-        "non_positive_assets": (df["total_assets"] <= 0, ["total_assets"]),
-        "negative_debt": (df["total_debt"] < 0, ["total_debt"]),
-        "equity_exceeds_assets": (
+        rc.NEGATIVE_REVENUE: (df["revenue"] < 0, ["revenue"]),
+        rc.NON_POSITIVE_ASSETS: (df["total_assets"] <= 0, ["total_assets"]),
+        rc.NEGATIVE_DEBT: (df["total_debt"] < 0, ["total_debt"]),
+        rc.EQUITY_EXCEEDS_ASSETS: (
             df["stockholders_equity"] > df["total_assets"],
             ["stockholders_equity", "total_assets"],
         ),
@@ -178,9 +194,17 @@ def validate_financials(
                 raw,
             )
 
+    # Null the fields and record why, in the same loop: only this code knows the reason.
+    # eps_basic/eps_diluted are noted as eps, the stored column. If two rules null the
+    # same field, the first rule above is recorded.
     valid = df.copy()
-    for mask, fields in field_rules.values():
+    notes = {idx: {} for idx in df.index}
+    for rule, (mask, fields) in field_rules.items():
         valid.loc[mask, fields] = np.nan
+        for idx in df.index[mask]:
+            for field in fields:
+                notes[idx].setdefault(_STORED_NAME.get(field, field), rule)
+    valid["validation_notes"] = [notes[idx] or None for idx in df.index]
     valid = valid[~future_period]
 
     valid.insert(valid.columns.get_loc("eps_basic"), "eps", valid["eps_diluted"])
@@ -202,6 +226,7 @@ def store_financials(session: Session, stock_id: int, df: pd.DataFrame) -> int:
             "period_type": row["period_type"],
             "period_date": row["period_date"],
             **{col: to_decimal(row[col]) for col in STORED_COLUMNS},
+            "validation_notes": _notes(row["validation_notes"]),
         }
         for row in df.to_dict("records")
     ]
@@ -214,7 +239,8 @@ def store_financials(session: Session, stock_id: int, df: pd.DataFrame) -> int:
         # Plain excluded, no coalesce (unlike upsert_stock): there, None means "the fetch
         # failed, keep what we had"; here it means "checked and absent or proven wrong",
         # so it must overwrite a stored bad value, and restated figures replace old ones.
-        set_={col: stmt.excluded[col] for col in STORED_COLUMNS},
+        # validation_notes too: a clean re-run must clear an earlier run's notes.
+        set_={col: stmt.excluded[col] for col in [*STORED_COLUMNS, "validation_notes"]},
     )
     session.execute(stmt, records)
     return len(records)

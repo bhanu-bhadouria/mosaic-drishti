@@ -73,3 +73,38 @@ def test_future_period_is_dropped(make_financials):
     valid, rejections = validate_financials("TCS.NS", df)
     assert valid["period_date"].tolist() == [FY25]
     assert rejections["rule"].tolist() == ["future_period"]
+
+
+# ── validation_notes: the rule that nulled each field ─────────────────────────
+
+
+def test_hdfc_pattern_records_eps_mismatch(make_financials):
+    df = make_financials(
+        (FY23, {"eps_basic": 44.51, "eps_diluted": 88.68}),
+        (FY24, {"eps_basic": 88.66, "eps_diluted": 44.16}),
+        (FY25, {"eps_basic": 45.01, "eps_diluted": 44.82}),
+    )
+    valid, _ = validate_financials("HDFCBANK.NS", df)
+    assert valid["validation_notes"].tolist() == [
+        {"eps": "eps_mismatch"},
+        {"eps": "eps_mismatch"},
+        None,
+    ]
+
+
+def test_clean_data_has_no_notes(make_financials):
+    valid, _ = validate_financials("TCS.NS", make_financials((FY25, {})))
+    assert valid.loc[0, "validation_notes"] is None
+
+
+def test_each_nulled_field_gets_its_rule(make_financials):
+    # total_assets is nulled by two rules: the first in rule order is recorded
+    df = make_financials(
+        (FY25, {"total_assets": -5.0, "stockholders_equity": 10.0, "revenue": -1.0})
+    )
+    valid, _ = validate_financials("TCS.NS", df)
+    assert valid.loc[0, "validation_notes"] == {
+        "revenue": "negative_revenue",
+        "total_assets": "non_positive_assets",
+        "stockholders_equity": "equity_exceeds_assets",
+    }

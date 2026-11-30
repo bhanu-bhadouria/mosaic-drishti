@@ -33,7 +33,10 @@ def _financials(*periods: tuple[str, date]) -> pd.DataFrame:
         1.0,
     )
     return pd.DataFrame(
-        [{"period_type": t, "period_date": d, **values} for t, d in periods]
+        [
+            {"period_type": t, "period_date": d, **values, "validation_notes": None}
+            for t, d in periods
+        ]
     )
 
 
