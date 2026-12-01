@@ -3,7 +3,7 @@
 # Run `make help` to see all available commands
 # ─────────────────────────────────────────────────────
 
-.PHONY: help install shell ingest ask test test-integration lint clean logs run
+.PHONY: help install shell ingest ask langfuse-up langfuse-down test test-integration lint clean logs run
 
 # ── Help ─────────────────────────────────────────────
 help:
@@ -14,6 +14,8 @@ help:
 	@echo "make shell     → Activate Poetry shell"
 	@echo "make ingest    → Ingest prices + financials (SYMBOLS=\"TCS.NS INFY.NS\" for a subset)"
 	@echo "make ask Q=\"...\" → Ask Agent 1 a question (real OpenAI call)"
+	@echo "make langfuse-up   → Start self-hosted Langfuse (http://localhost:3000)"
+	@echo "make langfuse-down → Stop Langfuse (keeps its data)"
 	@echo "make test      → Run unit tests (fast, no network, no database)"
 	@echo "make test-integration → Run integration tests (local Postgres test DB)"
 	@echo "make lint      → Check code quality"
@@ -40,6 +42,21 @@ ingest:
 Q ?=
 ask:
 	poetry run python -m scripts.ask "$(Q)"
+
+# ── Tracing: self-hosted Langfuse, separate from the app's docker-compose.yml ──
+# Its own directory, .env and project name, so it never reads the app's
+# POSTGRES_* variables; first run creates its secrets (scripts/langfuse_setup.py)
+LANGFUSE_COMPOSE = docker compose -p mosaic-langfuse \
+	-f infra/langfuse/docker-compose.yml -f infra/langfuse/docker-compose.override.yml \
+	--env-file infra/langfuse/.env
+
+langfuse-up:
+	poetry run python -m scripts.langfuse_setup
+	$(LANGFUSE_COMPOSE) up -d
+	@echo "Langfuse is starting (2-3 minutes on first run): http://localhost:3000"
+
+langfuse-down:
+	$(LANGFUSE_COMPOSE) down
 
 # ── Testing ──────────────────────────────────────────
 test:

@@ -7,6 +7,13 @@ from the Alembic migrations once per run; each test runs in a transaction
 that is rolled back.
 """
 
+import os
+
+# Tracing is off in every test, by configuration: set before config.settings
+# reads .env (load_dotenv never overrides a variable that is already set).
+# Tests that check tracing build their own client with an in-memory exporter.
+os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
+
 from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock

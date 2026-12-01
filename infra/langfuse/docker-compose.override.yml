@@ -1,0 +1,39 @@
+# Our changes to Langfuse's official docker-compose.yml (v4.90.0, kept
+# byte-for-byte so an upgrade is a plain file swap). Compose merges this file
+# on top of it; `make langfuse-up` passes both.
+#
+# 1. Pin the Langfuse images to the release the compose file came from, so the
+#    server can't drift away from the Python SDK (langfuse 5.x needs server >= 4.59).
+# 2. No host ports for Langfuse's own Postgres, Redis and ClickHouse: only
+#    Langfuse's containers talk to them, and 5432 (our Postgres) and 6379 (a
+#    local Redis) are already taken on this machine.
+# 3. The UI and MinIO listen on localhost only: traces hold every question and
+#    every figure, and Mosaic Drishti is local-first.
+# 4. The AI gateway (beta, for Langfuse's own LLM features) isn't started.
+
+services:
+  langfuse-worker:
+    image: docker.langfuse.com/langfuse/langfuse-worker:4.90.0
+
+  langfuse-web:
+    image: docker.langfuse.com/langfuse/langfuse:4.90.0
+    ports: !override
+      - 127.0.0.1:3000:3000
+
+  langfuse-ai-gateway:
+    image: docker.langfuse.com/langfuse/ai-gateway:4.90.0
+    profiles: [ai-gateway]
+
+  minio:
+    ports: !override
+      - 127.0.0.1:9090:9000
+      - 127.0.0.1:9091:9001
+
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  clickhouse:
+    ports: !reset []

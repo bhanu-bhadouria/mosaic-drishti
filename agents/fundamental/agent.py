@@ -15,8 +15,13 @@ function_call_output per call_id, in order, so no call is ever left open.
 Budgets stop the ways an agent fails without crashing: max_steps model calls,
 a guard against repeating the same call, and LLM errors after the client's own
 retries. Every run ends with a stopped_reason, and run_agent() never raises.
+
+Each run is also a trace (agents/tracing.py): one generation per model call
+and one tool observation per tool call, tagged with the git commit and the
+prompt version, so "did this prompt change help?" can be answered.
 """
 
+import hashlib
 import json
 import logging
 import time
@@ -26,6 +31,7 @@ from typing import Any, Literal
 import openai
 from pydantic import BaseModel, Field, ValidationError
 
+from agents import tracing
 from agents.fundamental.prompts import SYSTEM_PROMPT
 from agents.tools.registry import AGENT_1_TOOLS, call_tool, to_openai_tools
 from agents.tools.schemas import ToolError
@@ -54,6 +60,15 @@ TOOLS = {spec.name: spec for spec in AGENT_1_TOOLS}
 TOOL_DEFINITIONS = to_openai_tools(AGENT_1_TOOLS)
 
 
+def prompt_version(system_prompt: str, tool_definitions: list[dict]) -> str:
+    """A short hash of everything the model is told: the policy and the tool definitions."""
+    text = system_prompt + json.dumps(tool_definitions, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+PROMPT_VERSION = prompt_version(SYSTEM_PROMPT, TOOL_DEFINITIONS)
+
+
 class ToolCallRecord(BaseModel):
     step: int = Field(description="The model call that requested this tool call.")
     name: str
@@ -78,9 +93,12 @@ class AgentResult(BaseModel):
     error: str | None = Field(
         default=None, description="Why the run stopped, when it wasn't answered."
     )
+    trace_id: str | None = Field(
+        default=None, description="The run's Langfuse trace; None when tracing is off."
+    )
 
 
-# ── Logging: the one place to swap for tracing spans later ───────────────────
+# ── Logging: one INFO line per step for the terminal (the trace has the detail) ─
 
 
 def _log_step(step: int, records: list[ToolCallRecord], usage: Any) -> None:
@@ -131,6 +149,20 @@ def _why_incomplete(response: Any) -> str | None:
     return None
 
 
+def _parse_arguments(arguments: str) -> Any:
+    """The call's arguments as JSON for the trace, or the raw text if they aren't JSON."""
+    try:
+        return json.loads(arguments)
+    except (TypeError, ValueError):
+        return arguments
+
+
+def _usage_details(usage: Any) -> dict[str, int] | None:
+    if usage is None:
+        return None
+    return {"input": usage.input_tokens, "output": usage.output_tokens}
+
+
 def _error_code(output: str) -> str | None:
     try:
         return ToolError.model_validate_json(output).error
@@ -150,7 +182,8 @@ def _new_client() -> openai.OpenAI:
 class _Run:
     """What the run has done so far, so any exit can report it."""
 
-    def __init__(self) -> None:
+    def __init__(self, trace: tracing.RunTrace) -> None:
+        self.trace = trace
         self.steps = 0
         self.tool_calls: list[ToolCallRecord] = []
         self.usage = Usage()
@@ -176,6 +209,7 @@ class _Run:
             tool_calls=self.tool_calls,
             usage=self.usage,
             error=error,
+            trace_id=self.trace.trace_id,
         )
 
 
@@ -187,12 +221,34 @@ def run_agent(
     max_steps: int = 8,
 ) -> AgentResult:
     """Answer one research question with Agent 1's tools. Never raises."""
-    run = _Run()
-    try:
-        return _loop(run, question, client, model or settings.OPENAI_MODEL, max_steps)
-    except Exception:
-        logger.exception("agent failed unexpectedly")
-        return run.result("internal_error", error="The agent hit an unexpected error.")
+    model = model or settings.OPENAI_MODEL
+    with tracing.trace_run(
+        "fundamental_agent",
+        input={"question": question},
+        version=PROMPT_VERSION,
+        metadata={
+            "model": model,
+            "git_sha": tracing.git_sha(),
+            "prompt_version": PROMPT_VERSION,
+            "max_steps": str(max_steps),
+        },
+    ) as trace:
+        run = _Run(trace)
+        try:
+            result = _loop(run, question, client, model, max_steps)
+        except Exception:
+            logger.exception("agent failed unexpectedly")
+            result = run.result(
+                "internal_error", error="The agent hit an unexpected error."
+            )
+        trace.finish(
+            output=result.answer if result.answer is not None else result.error,
+            metadata={
+                "stopped_reason": result.stopped_reason,
+                "steps": str(result.steps),
+            },
+        )
+    return result
 
 
 def _loop(
@@ -216,6 +272,12 @@ def _loop(
     seen: Counter[tuple[str, str]] = Counter()
 
     for step in range(1, max_steps + 1):
+        # The trace shows exactly what the model saw: the policy, then the input
+        generation = run.trace.generation(
+            f"step {step}",
+            model=model,
+            input=[{"role": "system", "content": SYSTEM_PROMPT}, *input_list],
+        )
         try:
             response = client.responses.create(
                 model=model,
@@ -226,6 +288,7 @@ def _loop(
             )
         except openai.APIError as e:  # after the client's own retries
             logger.error("agent step %d: LLM call failed: %r", step, e)
+            generation.end(level="ERROR", status_message=str(e))
             return run.result("llm_error", error=f"The language model call failed: {e}")
 
         run.steps = step
@@ -234,6 +297,12 @@ def _loop(
             run.usage.output_tokens += response.usage.output_tokens
 
         incomplete = _why_incomplete(response)
+        generation.end(
+            output=response.output,
+            usage_details=_usage_details(response.usage),
+            level="WARNING" if incomplete else None,
+            status_message=incomplete,
+        )
         if incomplete:  # a cut-off or empty reply is never an answer
             _log_step(step, [], response.usage)
             return run.result("incomplete", error=incomplete)
@@ -263,7 +332,7 @@ def _loop(
                 error=f"{name} was called {MAX_IDENTICAL_CALLS} times with {arguments}.",
             )
 
-        records = _run_tool_calls(step, calls, keys, seen, input_list)
+        records = _run_tool_calls(run.trace, step, calls, keys, seen, input_list)
         run.tool_calls += records
         _log_step(step, records, response.usage)
 
@@ -273,6 +342,7 @@ def _loop(
 
 
 def _run_tool_calls(
+    trace: tracing.RunTrace,
     step: int,
     calls: list[Any],
     keys: list[tuple[str, str]],
@@ -283,12 +353,23 @@ def _run_tool_calls(
     records = []
     for call, key in zip(calls, keys, strict=True):
         seen[key] += 1
+        span = trace.tool(
+            call.name,
+            input=_parse_arguments(call.arguments),
+            metadata={"step": step, "call_id": call.call_id},
+        )
         started = time.perf_counter()
         output = call_tool(call.name, call.arguments, tools=TOOLS)
         duration_ms = round((time.perf_counter() - started) * 1000)
         error = _error_code(output)
         if seen[key] > 1:
             output = json.dumps({"warning": REPEAT_NOTE, "result": json.loads(output)})
+        # call_tool always returns JSON; the span gets what the model was sent
+        span.end(
+            output=json.loads(output),
+            level="WARNING" if error else None,
+            status_message=error,
+        )
         records.append(
             ToolCallRecord(
                 step=step,

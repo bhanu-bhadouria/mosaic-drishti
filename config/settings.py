@@ -71,6 +71,15 @@ class Settings:
     AGENT_MAX_RETRIES: int = 3        # Retry failed LLM calls up to 3 times
     AGENT_TIMEOUT_SECONDS: int = 60   # Fail agent if no response in 60s
 
+    # ── Tracing (self-hosted Langfuse: make langfuse-up) ──────────────────────
+    # Off unless both keys are set; the unit tests set LANGFUSE_TRACING_ENABLED=false
+    LANGFUSE_PUBLIC_KEY: str = os.getenv("LANGFUSE_PUBLIC_KEY", "")
+    LANGFUSE_SECRET_KEY: str = os.getenv("LANGFUSE_SECRET_KEY", "")
+    # Defaults to our own server: the SDK's default is Langfuse Cloud
+    LANGFUSE_BASE_URL: str = os.getenv("LANGFUSE_BASE_URL", "http://localhost:3000")
+    LANGFUSE_TRACING_ENABLED: bool = os.getenv("LANGFUSE_TRACING_ENABLED", "true").lower() == "true"
+    LANGFUSE_TIMEOUT_SECONDS: int = 3  # Per export request; a down server mustn't stall a run
+
 
 # ── Single instance imported everywhere ───────────────────────────────────────
 # Usage in any module:

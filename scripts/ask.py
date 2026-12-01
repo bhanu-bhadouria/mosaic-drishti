@@ -5,10 +5,12 @@ Ask Agent 1 one question against the real model (manual check, not in CI).
 
 Prints the answer, why the run stopped, every tool call, and the token totals.
 Needs OPENAI_API_KEY and OPENAI_MODEL in .env, and an ingested database.
+With Langfuse running (make langfuse-up), the run is also a trace: its link is printed.
 """
 
 import sys
 
+from agents import tracing
 from agents.fundamental.agent import AgentResult, run_agent
 from config.logging_config import setup_logging
 
@@ -31,6 +33,13 @@ def report(question: str, result: AgentResult) -> str:
     lines.append(
         f"tokens: {result.usage.input_tokens} in, {result.usage.output_tokens} out"
     )
+    if result.trace_id is None:
+        lines.append("trace: (tracing off)")
+    else:
+        url = tracing.trace_url(result.trace_id)
+        lines.append(
+            f"trace: {url or result.trace_id + ' (Langfuse unreachable: no link)'}"
+        )
     return "\n".join(lines)
 
 
@@ -40,8 +49,11 @@ def main() -> int:
         print('Usage: make ask Q="your question"')
         return 2
     setup_logging()
-    result = run_agent(question)
-    print("\n" + report(question, result))
+    try:
+        result = run_agent(question)
+        print("\n" + report(question, result))
+    finally:
+        tracing.flush()  # traces are sent in the background: a short run must wait for them
     return 0 if result.stopped_reason == "answered" else 1
 
 
