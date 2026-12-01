@@ -68,7 +68,7 @@ def test_the_case_file_loads_and_names_only_real_tools():
 def test_the_hdfc_fact_comes_from_the_annual_report():
     hdfc = load_cases(CASES)[0]
     assert hdfc.facts[0].value == 581514.36
-    assert "Integrated Report FY2026" in hdfc.facts[0].source
+    assert hdfc.facts[0].source.endswith("Consolidated Balance Sheet, p. 476")
     assert [c.id for c in load_cases(CASES) if c.skip_reason] == []
 
 
