@@ -3,7 +3,7 @@
 # Run `make help` to see all available commands
 # ─────────────────────────────────────────────────────
 
-.PHONY: help install shell ingest test test-integration lint clean logs run
+.PHONY: help install shell ingest ask test test-integration lint clean logs run
 
 # ── Help ─────────────────────────────────────────────
 help:
@@ -13,6 +13,7 @@ help:
 	@echo "make install   → Install all dependencies"
 	@echo "make shell     → Activate Poetry shell"
 	@echo "make ingest    → Ingest prices + financials (SYMBOLS=\"TCS.NS INFY.NS\" for a subset)"
+	@echo "make ask Q=\"...\" → Ask Agent 1 a question (real OpenAI call)"
 	@echo "make test      → Run unit tests (fast, no network, no database)"
 	@echo "make test-integration → Run integration tests (local Postgres test DB)"
 	@echo "make lint      → Check code quality"
@@ -34,6 +35,11 @@ shell:
 SYMBOLS ?=
 ingest:
 	poetry run python -m data.ingestion $(SYMBOLS)
+
+# ── Agent 1 (manual check against the real model; not in CI) ──
+Q ?=
+ask:
+	poetry run python -m scripts.ask "$(Q)"
 
 # ── Testing ──────────────────────────────────────────
 test:

@@ -34,7 +34,12 @@ from config.settings import settings
 logger = logging.getLogger(__name__)
 
 StoppedReason = Literal[
-    "answered", "max_steps", "repeated_calls", "llm_error", "internal_error"
+    "answered",
+    "incomplete",
+    "max_steps",
+    "repeated_calls",
+    "llm_error",
+    "internal_error",
 ]
 
 # The third identical call (same tool, same arguments) stops the run
@@ -100,6 +105,30 @@ def _call_key(name: str, arguments: str) -> tuple[str, str]:
         return name, json.dumps(json.loads(arguments), sort_keys=True)
     except (TypeError, ValueError):
         return name, arguments
+
+
+def _why_incomplete(response: Any) -> str | None:
+    """Why a reply can't be used, or None if it can.
+
+    A reply that isn't status "completed" (e.g. cut off at max_output_tokens),
+    or that has no tool calls and no visible text (e.g. only reasoning), must
+    never be passed off as an answer.
+    """
+    status = getattr(response, "status", None)
+    if status != "completed":
+        details = getattr(response, "incomplete_details", None)
+        error = getattr(response, "error", None)
+        if getattr(details, "reason", None):
+            cause = f": {details.reason}"
+        elif error is not None:
+            cause = f": {error.code}: {error.message}"
+        else:
+            cause = ""
+        return f"The model's reply was not completed (status {status}{cause})."
+    has_calls = any(item.type == "function_call" for item in response.output)
+    if not has_calls and not (response.output_text or "").strip():
+        return "The model stopped without tool calls or any answer text."
+    return None
 
 
 def _error_code(output: str) -> str | None:
@@ -203,6 +232,11 @@ def _loop(
         if response.usage is not None:
             run.usage.input_tokens += response.usage.input_tokens
             run.usage.output_tokens += response.usage.output_tokens
+
+        incomplete = _why_incomplete(response)
+        if incomplete:  # a cut-off or empty reply is never an answer
+            _log_step(step, [], response.usage)
+            return run.result("incomplete", error=incomplete)
 
         # Everything the model returned goes back, reasoning items included
         input_list += response.output

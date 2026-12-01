@@ -36,10 +36,15 @@ def message(text):
     return SimpleNamespace(type="message", content=text)
 
 
-def response(*items, text="", tokens=(10, 5)):
+def response(
+    *items, text="", tokens=(10, 5), status="completed", reason=None, error=None
+):
     return SimpleNamespace(
         output=list(items),
         output_text=text,
+        status=status,
+        incomplete_details=SimpleNamespace(reason=reason) if reason else None,
+        error=error,
         usage=SimpleNamespace(input_tokens=tokens[0], output_tokens=tokens[1]),
     )
 
@@ -254,7 +259,9 @@ def test_no_model_configured_is_llm_error(monkeypatch):
 
 
 def test_a_bug_in_the_loop_is_internal_error_logged_not_raised(caplog):
-    client = FakeClient(SimpleNamespace(output=None, output_text="", usage=None))
+    client = FakeClient(
+        SimpleNamespace(output=None, output_text="", usage=None, status="completed")
+    )
     with caplog.at_level(logging.ERROR, logger="agents.fundamental.agent"):
         result = run(client)
     assert result.stopped_reason == "internal_error"
@@ -279,3 +286,51 @@ def test_max_steps_below_one(max_steps):
     client = FakeClient()
     assert run(client, max_steps=max_steps).stopped_reason == "max_steps"
     assert client.requests == []
+
+
+# ── Replies that aren't answers ───────────────────────────────────────────────
+
+
+def test_a_cut_off_reply_is_incomplete_not_answered():
+    partial = "TCS's net income rose from"
+    client = FakeClient(
+        response(
+            message(partial),
+            text=partial,
+            status="incomplete",
+            reason="max_output_tokens",
+        )
+    )
+    result = run(client)
+    assert (result.stopped_reason, result.answer) == ("incomplete", None)
+    assert "status incomplete: max_output_tokens" in result.error
+    assert result.usage.output_tokens == 5  # the tokens were still spent
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        response(reasoning()),  # reasoning only, no message
+        response(reasoning(), message("  "), text="  \n"),  # whitespace only
+    ],
+    ids=["reasoning-only", "whitespace-only"],
+)
+def test_a_reply_with_no_answer_text_is_incomplete(reply):
+    result = run(FakeClient(reply))
+    assert (result.stopped_reason, result.answer) == ("incomplete", None)
+    assert "without tool calls or any answer text" in result.error
+
+
+def test_a_failed_reply_reports_its_error():
+    error = SimpleNamespace(code="server_error", message="The model failed.")
+    result = run(FakeClient(response(status="failed", error=error)))
+    assert result.stopped_reason == "incomplete"
+    assert "status failed: server_error: The model failed." in result.error
+
+
+def test_tool_calls_in_a_cut_off_reply_are_not_run():
+    # The arguments of a cut-off call may themselves be truncated
+    cut = response(call("c1", "tcs"), status="incomplete", reason="max_output_tokens")
+    result = run(FakeClient(cut))
+    assert result.stopped_reason == "incomplete"
+    assert result.tool_calls == []
