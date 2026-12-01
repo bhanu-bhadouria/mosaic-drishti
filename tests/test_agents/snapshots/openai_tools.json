@@ -2,7 +2,7 @@
   {
     "type": "function",
     "name": "resolve_symbol",
-    "description": "Turn a company name, short form or uncertain symbol into the exact exchange symbol. Call this first whenever the user names a company; the other tools accept only the symbol it returns. If it returns ambiguous_symbol, ask the user which company they mean; don't pick one yourself. If it returns unknown_symbol, the company isn't in the research universe: say so, and offer any suggestions it gives. When matched_by is alias or name, tell the user which company you took them to mean.",
+    "description": "Turn a company name, short form or uncertain symbol into the exact exchange symbol. Call this first whenever the user names a company; the other tools accept only the symbol it returns. Call it too for a vague reference such as 'the bank' (pass the key word, e.g. 'bank'): it returns the candidates. If it returns ambiguous_symbol, ask the user which company they mean, offering only its suggestions; don't pick one yourself or name companies it didn't return. If it returns unknown_symbol, the company isn't in the research universe: say so, and offer any suggestions it gives. When matched_by is alias or name, tell the user which company you took them to mean.",
     "parameters": {
       "additionalProperties": false,
       "properties": {
