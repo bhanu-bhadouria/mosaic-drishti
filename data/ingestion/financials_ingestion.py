@@ -117,8 +117,17 @@ def fetch_financials(symbol: str) -> pd.DataFrame:
         ],
         ignore_index=True,
     )
-    # Periods with no values at all, e.g. TCS's empty 2022 balance sheet
-    df = df.dropna(subset=VALUE_COLUMNS, how="all")
+    # A period with no values at all isn't a data period but a missing one (e.g.
+    # TCS's empty 2022 balance sheet): skip it, and say so
+    empty = df[VALUE_COLUMNS].isna().all(axis=1)
+    for row in df[empty].itertuples():
+        logger.warning(
+            "%s: %s %s has no values for any stored field; skipped",
+            symbol,
+            row.period_type,
+            row.period_date.date(),
+        )
+    df = df[~empty]
     if df.empty:
         raise NoDataError(symbol, "no financial statements")
 

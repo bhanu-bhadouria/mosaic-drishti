@@ -43,6 +43,25 @@ unexplained or unverified, so treat the affected values with care.
   is whether the price is right.
 - **Next step:** confirm the price against a second source before an agent quotes it.
 
+### Nestle India FY2026 annual statements are mostly empty on Yahoo
+
+- **Evidence (Yahoo, checked 2026-12-01):** NESTLEIND.NS's annual columns are
+  2021-12-31, 2022-12-31, 2025-03-31 and 2026-03-31: there are no 2023 or 2024
+  columns, and the year-end moves from 31 December to 31 March (`lastFiscalYearEnd`
+  is 2026-03-31). The 2026-03-31 column is sparsely filled: 33 of 51 income-statement
+  lines, 34 of 79 balance-sheet lines and 9 of 46 cash-flow lines, against nearly all
+  of them in earlier years. Of the fields we store, only EBIT is present; revenue,
+  net income, EPS, total debt, equity, total assets and current liabilities are absent.
+- **Impact:** the stored FY2026 row has EBIT only, so the financial summary shows its
+  other figures as "not reported by the data source" and all its ratios as missing
+  inputs. It's still the latest annual period, so it's what a one-period request
+  returns. The 2025-03-31 row is complete.
+- **Not known:** why Yahoo's FY2026 is incomplete. Not assumed to be caused by the
+  year-end change; it may simply not be filled in yet.
+- **Next step:** compare with Nestle India's FY2026 annual report, and re-check after
+  the next ingest. Whether to store a period this incomplete is an open decision
+  (today only periods with no stored field at all are skipped, with a warning).
+
 ---
 
 ## Handled
@@ -94,7 +113,7 @@ unexplained or unverified, so treat the affected values with care.
   statement has only 2 quarters; the balance sheet adds 2 more, so those rows have
   income fields NULL. Some periods are entirely empty (e.g. TCS balance sheet 2022-03-31).
 - **Handling:** income and balance sheet are outer-joined on date; all-NaN periods
-  are dropped. Ratios are calculated for annual periods only.
+  are skipped, with a warning in the log. Ratios are calculated for annual periods only.
 
 ### "Total Debt" includes lease obligations
 

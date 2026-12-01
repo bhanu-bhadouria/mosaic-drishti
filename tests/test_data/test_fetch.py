@@ -170,13 +170,27 @@ def test_missing_labels_become_nan_and_periods_outer_join(ticker, statement):
     assert (df[financials_ingestion.VALUE_COLUMNS].dtypes == "float64").all()
 
 
-def test_all_nan_period_is_dropped(ticker, statement):
+def test_all_nan_period_is_skipped_with_a_warning(ticker, statement, caplog):
     income = statement(
         {"Total Revenue": [10.0, float("nan")]}, ["2025-03-31", "2022-03-31"]
     )
     _set_statements(ticker, statement, income, pd.DataFrame())
-    df = financials_ingestion.fetch_financials("TCS.NS")
+    with caplog.at_level("WARNING", logger="data.ingestion.financials_ingestion"):
+        df = financials_ingestion.fetch_financials("TCS.NS")
     assert [d.isoformat() for d in df["period_date"]] == ["2025-03-31"]
+    assert caplog.messages == [
+        "TCS.NS: annual 2022-03-31 has no values for any stored field; skipped"
+    ]
+
+
+def test_a_period_with_one_value_is_kept(ticker, statement, caplog):
+    # Nestle India FY2026 on Yahoo: EBIT reported, every other stored field missing
+    income = statement({"EBIT": [5.0]}, ["2026-03-31"])
+    _set_statements(ticker, statement, income, pd.DataFrame())
+    with caplog.at_level("WARNING", logger="data.ingestion.financials_ingestion"):
+        df = financials_ingestion.fetch_financials("NESTLEIND.NS")
+    assert len(df) == 1
+    assert caplog.messages == []
 
 
 def test_no_statements_raises_no_data(ticker):
