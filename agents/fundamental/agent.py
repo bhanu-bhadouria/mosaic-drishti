@@ -76,6 +76,7 @@ class ToolCallRecord(BaseModel):
     error: str | None = Field(
         description="The ToolError code, if the tool returned one."
     )
+    output: str = Field(description="What the model was sent back (JSON).")
     duration_ms: int
 
 
@@ -219,14 +220,22 @@ def run_agent(
     client: Any = None,
     model: str | None = None,
     max_steps: int = 8,
+    session_id: str | None = None,
+    trace_metadata: dict[str, str] | None = None,
 ) -> AgentResult:
-    """Answer one research question with Agent 1's tools. Never raises."""
+    """Answer one research question with Agent 1's tools. Never raises.
+
+    session_id groups traces in Langfuse (e.g. one eval run); trace_metadata
+    adds short string tags to the trace (e.g. the eval case).
+    """
     model = model or settings.OPENAI_MODEL
     with tracing.trace_run(
         "fundamental_agent",
         input={"question": question},
         version=PROMPT_VERSION,
+        session_id=session_id,
         metadata={
+            **(trace_metadata or {}),
             "model": model,
             "git_sha": tracing.git_sha(),
             "prompt_version": PROMPT_VERSION,
@@ -376,6 +385,7 @@ def _run_tool_calls(
                 name=call.name,
                 arguments=call.arguments,
                 error=error,
+                output=output,
                 duration_ms=duration_ms,
             )
         )

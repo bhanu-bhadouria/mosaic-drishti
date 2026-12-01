@@ -104,3 +104,33 @@ pinned in `infra/langfuse/docker-compose.override.yml`) with `langfuse`
 **Tracing never breaks a run.** If Langfuse is down, the run completes and
 the trace is dropped with a warning. Tracing is off when the keys aren't set,
 with `LANGFUSE_TRACING_ENABLED=false`, and always in the unit tests.
+
+## Evaluating Agent 1
+
+The unit tests check the agent loop's behaviour. The evaluation set checks its
+**answers**, against the real model: `evals/fundamental/cases.yaml`.
+
+```bash
+make eval                       # every case 3 times; pass rate per case and per check
+make eval CASE=q3_vague_bank    # one case
+make eval-baseline              # run, then save evals/fundamental/baseline.json
+```
+
+Each case states what a good run looks like: the `stopped_reason`, tools that
+must or must not be called (with an expected error code or arguments), phrases
+the answer must or must not contain, and **facts**: numbers with a tolerance
+and a source. One check runs on every answer: every number must appear in the
+run's tool outputs, allowing for ₹ formatting, rounding and fraction ↔ %.
+
+- **Facts come from outside the pipeline** (an annual report, not our
+  database), or a data bug would be checked against itself. A fact without a
+  value is skipped until it is filled in.
+- **Every case runs 3 times**, because the same question can get different
+  answers: 3/3 is a result, 1/1 is luck.
+- **All checks are code** (no LLM grading): cheap, repeatable, and they never
+  disagree with themselves.
+
+`make eval` compares the run with the committed baseline, case by case. Each
+check is also a score (1 = pass) on the run's Langfuse trace, and the runs of
+one eval share a Langfuse session, so a failure links straight to the trace
+that shows why. Run it after every prompt or tool-description change.

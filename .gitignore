@@ -49,3 +49,6 @@ poetry-installer-error-*.log
 # Test coverage
 .coverage
 htmlcov/
+
+# Eval results (the committed baseline is evals/fundamental/baseline.json)
+evals/*/results/

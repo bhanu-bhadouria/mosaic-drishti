@@ -241,7 +241,12 @@ class RunTrace(Observation):
 
 @contextmanager
 def trace_run(
-    name: str, *, input: Any, version: str, metadata: dict[str, str]
+    name: str,
+    *,
+    input: Any,
+    version: str,
+    metadata: dict[str, str],
+    session_id: str | None = None,
 ) -> Iterator[RunTrace]:
     """One agent run as a trace. Yields a RunTrace that does nothing when tracing is off.
 
@@ -265,7 +270,10 @@ def trace_run(
             )
             stack.enter_context(
                 propagate_attributes(
-                    trace_name=name, version=version, metadata=metadata
+                    trace_name=name,
+                    version=version,
+                    metadata=metadata,
+                    session_id=session_id,
                 )
             )
         except Exception:

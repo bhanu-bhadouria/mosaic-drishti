@@ -3,7 +3,7 @@
 # Run `make help` to see all available commands
 # ─────────────────────────────────────────────────────
 
-.PHONY: help install shell ingest ask langfuse-up langfuse-down test test-integration lint clean logs run
+.PHONY: help install shell ingest ask eval eval-baseline langfuse-up langfuse-down test test-integration lint clean logs run
 
 # ── Help ─────────────────────────────────────────────
 help:
@@ -14,6 +14,8 @@ help:
 	@echo "make shell     → Activate Poetry shell"
 	@echo "make ingest    → Ingest prices + financials (SYMBOLS=\"TCS.NS INFY.NS\" for a subset)"
 	@echo "make ask Q=\"...\" → Ask Agent 1 a question (real OpenAI call)"
+	@echo "make eval      → Run Agent 1's eval set, 3x per case (CASE=id for one case)"
+	@echo "make eval-baseline → Run the eval set and save it as the baseline"
 	@echo "make langfuse-up   → Start self-hosted Langfuse (http://localhost:3000)"
 	@echo "make langfuse-down → Stop Langfuse (keeps its data)"
 	@echo "make test      → Run unit tests (fast, no network, no database)"
@@ -42,6 +44,14 @@ ingest:
 Q ?=
 ask:
 	poetry run python -m scripts.ask "$(Q)"
+
+# ── Agent 1 eval set (real OpenAI calls; scores go to Langfuse if it's running) ──
+CASE ?=
+eval:
+	poetry run python -m evals.run $(if $(CASE),--case $(CASE),)
+
+eval-baseline:
+	poetry run python -m evals.run --save-baseline
 
 # ── Tracing: self-hosted Langfuse, separate from the app's docker-compose.yml ──
 # Its own directory, .env and project name, so it never reads the app's

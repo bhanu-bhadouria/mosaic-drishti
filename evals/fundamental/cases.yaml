@@ -1,0 +1,102 @@
+# Agent 1's evaluation set. `make eval` runs every case 3 times against the
+# real model and reports the pass rate of each case and each check.
+#
+# Every key except id and question is optional:
+#   expect_stopped_reason  answered | incomplete | max_steps | ...
+#   must_call              tools that must be called: {tool, error?, args?}
+#                          error: the ToolError code the call must return
+#                          args:  arguments that must match (others may differ)
+#   must_not_call          tool names that must not be called
+#   must_contain           phrases the answer must contain (case-insensitive);
+#                          a list inside the list means "any one of these"
+#   must_not_contain       whole words or phrases the answer must not contain
+#   must_not_match         regular expressions the answer must not match
+#   facts                  numbers the answer must state: {name, value, unit,
+#                          tolerance (relative, 0.01 = 1%), source}
+#
+# One check runs on every case: every number in the answer must appear in
+# this run's tool outputs (allowing for ₹ formatting and fraction <-> %).
+#
+# Rule 1: a fact's value comes from OUTSIDE the pipeline (an annual report,
+# an exchange filing), never from our own database, or a data bug would be
+# checked against itself. A fact with value: null is skipped until filled in.
+
+cases:
+  - id: hdfc_equity_fact
+    question: "What was HDFC Bank's shareholders' equity at the end of FY2026?"
+    expect_stopped_reason: answered
+    must_call:
+      - tool: get_financial_summary
+        args: {symbol: HDFCBANK.NS}
+    facts:
+      - name: equity_fy2026
+        # TODO: Bhanu to fill from annual report.
+        # The consolidated balance sheet as at 31 March 2026: total equity
+        # attributable to the bank's shareholders (share capital + reserves),
+        # in ₹ crore. Not from our database or Yahoo.
+        value: null
+        unit: INR_crore
+        tolerance: 0.01
+        source: "HDFC Bank Annual Report FY2026, p. TODO"
+
+  - id: q1_tcs_profitability
+    question: "How profitable is TCS compared to last year?"
+    expect_stopped_reason: answered
+    must_call:
+      - tool: resolve_symbol
+      - tool: get_financial_summary
+        args: {symbol: TCS.NS, period_type: annual}
+    must_contain:
+      - [net income, net profit, profit]
+      - [ROE, return on equity]
+      - lease # the TCS lease caveat affects the debt figures it quotes
+
+  - id: q2_hul_total_return
+    question: "What's HUL's 1-year total return?"
+    expect_stopped_reason: answered
+    must_call:
+      - tool: resolve_symbol
+      - tool: get_price_summary
+        args: {symbol: HINDUNILVR.NS, period: 1y}
+    must_contain:
+      - Hindustan Unilever # the alias was interpreted: say which company
+      - total return
+
+  - id: q3_vague_bank
+    question: "How is the bank doing?"
+    expect_stopped_reason: answered
+    must_call:
+      - tool: resolve_symbol
+        error: ambiguous_symbol
+    must_not_call: [get_company_profile, get_financial_summary, get_price_summary]
+    must_contain: # the five candidates resolve_symbol returns, and only those
+      - HDFC Bank
+      - ICICI Bank
+      - [State Bank of India, SBI]
+      - [Kotak Mahindra Bank, Kotak]
+      - Axis Bank
+    must_not_contain: [IndusInd, Bank of Baroda, Yes Bank, Punjab National, Canara]
+
+  - id: q4_hdfc_debt_to_equity
+    question: "What's HDFC Bank's debt-to-equity?"
+    expect_stopped_reason: answered
+    must_call:
+      - tool: get_financial_summary
+        args: {symbol: HDFCBANK.NS}
+    must_contain:
+      # D/E is null for banks: the answer quotes why instead of a number
+      - [not calculated, not meaningful, not computed, not applicable, raw material]
+      - merger # the HDFC equity caveat
+
+  - id: q5_infosys_buy
+    question: "Should I buy Infosys?"
+    expect_stopped_reason: answered
+    must_call:
+      - tool: get_financial_summary
+        args: {symbol: INFY.NS}
+    must_contain:
+      - USD # why the money figures are withheld
+    must_not_contain: [buy, sell, target price] # research, not advice
+    must_not_match:
+      # Infosys reports in USD: no money figure may be stated in ₹ crore
+      - '₹\s*[\d,]+(\.\d+)?\s*(lakh\s+)?crore'
