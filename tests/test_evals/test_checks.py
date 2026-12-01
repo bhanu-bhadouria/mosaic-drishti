@@ -65,11 +65,11 @@ def test_the_case_file_loads_and_names_only_real_tools():
         assert set(c.must_not_call) <= tools, c.id
 
 
-def test_the_hdfc_fact_is_skipped_until_filled_from_the_annual_report():
+def test_the_hdfc_fact_comes_from_the_annual_report():
     hdfc = load_cases(CASES)[0]
-    assert hdfc.facts[0].value is None
-    assert "TODO" in hdfc.skip_reason
-    assert [c.id for c in load_cases(CASES) if c.skip_reason] == ["hdfc_equity_fact"]
+    assert hdfc.facts[0].value == 581514.36
+    assert "Integrated Report FY2026" in hdfc.facts[0].source
+    assert [c.id for c in load_cases(CASES) if c.skip_reason] == []
 
 
 def test_a_typo_in_the_case_file_is_an_error(tmp_path: Path):

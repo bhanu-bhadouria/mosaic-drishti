@@ -30,14 +30,15 @@ cases:
         args: {symbol: HDFCBANK.NS}
     facts:
       - name: equity_fy2026
-        # TODO: Bhanu to fill from annual report.
-        # The consolidated balance sheet as at 31 March 2026: total equity
-        # attributable to the bank's shareholders (share capital + reserves),
-        # in ₹ crore. Not from our database or Yahoo.
-        value: null
+        # Looked up by Bhanu in the annual report, not from our database or
+        # Yahoo: Capital + Reserves and surplus, consolidated, as at 31 March
+        # 2026. Excludes Employees' Stock Options outstanding (₹4,545.11 crore)
+        # and Minority interest (₹22,384.96 crore).
+        # TODO: Bhanu to add the page number.
+        value: 581514.36
         unit: INR_crore
         tolerance: 0.01
-        source: "HDFC Bank Annual Report FY2026, p. TODO"
+        source: "HDFC Bank Integrated Report FY2026, Consolidated Balance Sheet, page not yet recorded"
 
   - id: q1_tcs_profitability
     question: "How profitable is TCS compared to last year?"
