@@ -168,16 +168,16 @@ def test_6_the_same_call_three_times_stops_the_run():
     assert "resolve_symbol was called 3 times" in result.error
 
 
-def test_6b_a_repeat_is_still_run_but_carries_a_note():
+def test_6b_a_repeat_is_still_run_but_carries_a_warning():
     client = FakeClient(
         response(call("c1", "tcs")), response(call("c2", "tcs")), answer()
     )
     result = run(client)
     assert result.stopped_reason == "answered"
     first, second = outputs(client.requests[2])
-    assert "note" not in json.loads(first["output"])
+    assert "warning" not in json.loads(first["output"])
     repeated = json.loads(second["output"])
-    assert repeated["note"] == REPEAT_NOTE
+    assert repeated["warning"] == REPEAT_NOTE
     assert repeated["result"]["symbol"] == "TCS.NS"
 
 

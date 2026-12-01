@@ -120,3 +120,40 @@ def test_a_specific_group_company_still_matches(query, symbol):
 
 def test_reliance_is_not_a_group():
     assert resolve_symbol("Reliance").symbol == "RELIANCE.NS"
+
+
+# ── Telling the user what was assumed ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        (
+            "HUL",
+            "Interpreted 'HUL' as Hindustan Unilever (HINDUNILVR.NS). Tell the user.",
+        ),
+        (
+            " tata consultancy ",
+            "Interpreted 'tata consultancy' as Tata Consultancy Services (TCS.NS). Tell the user.",
+        ),
+    ],
+)
+def test_an_alias_or_name_match_carries_a_note(query, expected):
+    assert resolve_symbol(query).note == expected
+
+
+def test_an_exact_symbol_needs_no_note():
+    assert resolve_symbol("tcs").note is None
+
+
+@pytest.mark.parametrize("query", ["the bank", "The Bank", "  the   bank"])
+def test_a_leading_the_is_dropped_so_vague_references_get_candidates(query):
+    result = resolve_symbol(query)
+    assert result.error == "ambiguous_symbol"
+    assert len(result.suggestions) == 5  # every bank in the universe
+    assert result.message.lower().startswith("'bank' matches 5 companies")
+
+
+def test_the_inside_a_word_is_kept():
+    # "theta" is a misspelling, not "the" + "ta"
+    assert resolve_symbol("theta").error == "unknown_symbol"

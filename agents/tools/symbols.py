@@ -8,6 +8,7 @@ never the database or the network, and it never raises.
 """
 
 import difflib
+import re
 from typing import Literal
 
 from pydantic import Field
@@ -32,15 +33,24 @@ class SymbolMatch(ToolResult):
     matched_by: Literal["symbol", "alias", "name"] = Field(
         description="How the query was matched; e.g. alias means 'HUL' was taken as Hindustan Unilever."
     )
+    note: str | None = Field(
+        default=None,
+        description="Set when the query was interpreted (alias or name): tell the user.",
+    )
 
 
 def _label(symbol: str) -> str:
     return f"{symbol} ({NIFTY_50[symbol]})"
 
 
-def _match(symbol: str, matched_by: str) -> SymbolMatch:
+def _match(symbol: str, matched_by: str, query: str = "") -> SymbolMatch:
+    name = NIFTY_50[symbol]
+    # The rule sits next to the data it applies to: an interpretation is announced
+    note = None
+    if matched_by != "symbol":
+        note = f"Interpreted '{query}' as {name} ({symbol}). Tell the user."
     return SymbolMatch(
-        as_of=None, symbol=symbol, name=NIFTY_50[symbol], matched_by=matched_by
+        as_of=None, symbol=symbol, name=name, matched_by=matched_by, note=note
     )
 
 
@@ -51,6 +61,9 @@ def resolve_symbol(query: str) -> SymbolMatch | ToolError:
             error="invalid_input",
             message="Give a stock symbol or company name, e.g. TCS.NS or Tata Consultancy.",
         )
+    # "the bank" means "bank": drop a leading article so a vague reference
+    # returns the tool's candidates instead of a near-miss spelling
+    query = re.sub(r"(?i)^\s*the\s+", "", query)
     q = query.strip().upper()
 
     # 1. An exact symbol, then 2. a symbol without its suffix
@@ -60,7 +73,7 @@ def resolve_symbol(query: str) -> SymbolMatch | ToolError:
 
     # 3. A common alias
     if q in ALIASES:
-        return _match(ALIASES[q], "alias")
+        return _match(ALIASES[q], "alias", query.strip())
 
     # 4. Part of a company name: one match is an answer, several need the user to choose
     in_name = [s for s, name in NIFTY_50.items() if q.casefold() in name.casefold()]
@@ -85,7 +98,7 @@ def resolve_symbol(query: str) -> SymbolMatch | ToolError:
         )
 
     if len(in_name) == 1:
-        return _match(in_name[0], "name")
+        return _match(in_name[0], "name", query.strip())
     if in_name:
         return ToolError(
             error="ambiguous_symbol",

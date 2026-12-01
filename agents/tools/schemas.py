@@ -80,7 +80,10 @@ class ToolResult(StrictModel):
 
     # Required but nullable: every tool must state it explicitly, even if it's None
     as_of: datetime | None = Field(
-        description="When the underlying data was last updated; null if no stored data was used."
+        description=(
+            "When ingestion last refreshed this data; null if no stored data was used. "
+            "NOT the financial period end: period ends are on each period."
+        )
     )
     caveats: list[Caveat] = Field(
         default_factory=list, description="Known data issues affecting this result."

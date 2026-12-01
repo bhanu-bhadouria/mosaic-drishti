@@ -288,7 +288,7 @@ def _run_tool_calls(
         duration_ms = round((time.perf_counter() - started) * 1000)
         error = _error_code(output)
         if seen[key] > 1:
-            output = json.dumps({"note": REPEAT_NOTE, "result": json.loads(output)})
+            output = json.dumps({"warning": REPEAT_NOTE, "result": json.loads(output)})
         records.append(
             ToolCallRecord(
                 step=step,
