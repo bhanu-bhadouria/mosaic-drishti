@@ -208,3 +208,33 @@ def test_every_null_ratio_has_exactly_one_note(ratio_inputs, is_financial, row):
     r = _notes(ratio_inputs, is_financial, None, {"period_date": FY26, **row})
     notes = r.loc[0, "ratio_notes"] or {}
     assert set(notes) == {c for c in RATIO_COLUMNS if pd.isna(r.loc[0, c])}
+
+
+@pytest.mark.parametrize("currency", ["USD", None])
+def test_non_inr_statements_null_pe_and_pb_only(ratio_inputs, currency):
+    # A rupee price over a dollar EPS is meaningless; ROE, ROCE and D/E divide
+    # two figures in the same currency, so the currency cancels
+    fin, prices = ratio_inputs
+    r = compute_ratios(
+        fin({"period_date": FY26}), prices((FY26, 200.0)), False, currency
+    )
+    assert r[["pe_ratio", "pb_ratio"]].isna().all(axis=None)
+    assert r.loc[0, "ratio_notes"] == {
+        "pe_ratio": "non_inr_reporting",
+        "pb_ratio": "non_inr_reporting",
+    }
+    assert r.loc[0, "roe"] == pytest.approx(0.20)
+    assert r.loc[0, "debt_to_equity"] == pytest.approx(0.20)
+    assert r.loc[0, "roce"] == pytest.approx(0.1875)
+
+
+def test_non_inr_outranks_other_pe_reasons(ratio_inputs):
+    # A loss year in USD: the currency would null P/E even with a profit
+    fin, prices = ratio_inputs
+    r = compute_ratios(
+        fin({"period_date": FY26, "eps": -5.0, "net_income": -50.0}),
+        prices((FY26, 200.0)),
+        False,
+        "USD",
+    )
+    assert r.loc[0, "ratio_notes"]["pe_ratio"] == "non_inr_reporting"

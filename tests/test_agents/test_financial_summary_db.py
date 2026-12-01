@@ -22,7 +22,13 @@ from data.ingestion.stocks import upsert_stock
 pytestmark = pytest.mark.integration
 
 FY24, FY25, FY26 = date(2024, 3, 31), date(2025, 3, 31), date(2026, 3, 31)
-INFO = {"name": "X", "sector": "Technology", "industry": "IT", "exchange": "NSE"}
+INFO = {
+    "name": "X",
+    "sector": "Technology",
+    "industry": "IT",
+    "exchange": "NSE",
+    "financial_currency": "INR",
+}
 
 
 def _period(period_type, period_date, notes=None, **overrides):
@@ -172,3 +178,58 @@ def test_fallback_reason_is_logged(db_session, caplog):
     assert result.periods[0].roe.reason == NOT_RECORDED
     assert len(caplog.records) == 5  # one per ratio
     assert "roe is NULL with no ratio note" in caplog.text
+
+
+# ── Statements not in rupees ──────────────────────────────────────────────────
+
+RAW_FIELDS = [
+    "revenue_crore",
+    "net_income_crore",
+    "eps",
+    "ebit_crore",
+    "total_debt_crore",
+    "stockholders_equity_crore",
+    "total_assets_crore",
+    "current_liabilities_crore",
+]
+
+
+def test_usd_statements_withhold_money_and_eps_but_keep_currency_free_ratios(
+    db_session,
+):
+    usd = {**INFO, "financial_currency": "USD"}
+    _ingest(db_session, "INFY.NS", usd, [_period("annual", FY26, ebit=150.0)])
+    result = _financial_summary(db_session, "INFY.NS")
+    fy26 = result.periods[0]
+
+    for field in RAW_FIELDS:
+        metric = getattr(fy26, field)
+        assert metric.value is None, field
+        assert metric.reason == (
+            "Not shown: reported in USD, not ₹; currency conversion isn't supported yet."
+        )
+    # Same currency on both sides: the ratio is correct whatever the currency
+    assert fy26.roe.value == pytest.approx(0.20)
+    assert fy26.debt_to_equity.value == pytest.approx(0.20)
+    assert fy26.roce.value == pytest.approx(0.1875)
+    # A rupee price over a dollar EPS isn't
+    assert fy26.pe_ratio.reason == REASON_TEXT["non_inr_reporting"]
+    assert fy26.pb_ratio.reason == REASON_TEXT["non_inr_reporting"]
+
+    (caveat,) = [c for c in result.caveats if c.code == "non_inr_reporting"]
+    assert "reported in USD, not rupees" in caveat.message
+
+
+def test_unknown_currency_is_withheld_too(db_session):
+    unknown = {**INFO, "financial_currency": None}
+    _ingest(db_session, "INFY.NS", unknown, [_period("quarterly", FY26)])
+    result = _financial_summary(db_session, "INFY.NS", "quarterly")
+    assert "reporting currency is unknown" in result.periods[0].revenue_crore.reason
+    (caveat,) = [c for c in result.caveats if c.code == "non_inr_reporting"]
+    assert "in an unknown currency" in caveat.message
+
+
+def test_inr_statements_have_no_currency_caveat(db_session, tcs):
+    result = _financial_summary(db_session, "TCS.NS")
+    assert "non_inr_reporting" not in [c.code for c in result.caveats]
+    assert result.periods[0].revenue_crore.value is not None

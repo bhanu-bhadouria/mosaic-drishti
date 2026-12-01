@@ -22,6 +22,7 @@ TCS_INFO = {
     "sector": "Technology",
     "industry": "IT",
     "exchange": "NSE",
+    "financial_currency": "INR",
 }
 
 

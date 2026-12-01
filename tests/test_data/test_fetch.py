@@ -94,6 +94,8 @@ def test_info_uses_universe_name_and_yahoo_sector(ticker):
             "longName": "Yahoo's Long Name",
             "sector": "Technology",
             "industry": "IT",
+            "currency": "INR",  # the trading currency: not what's stored
+            "financialCurrency": "USD",  # the statements' currency
         },
     )
     info = stocks.fetch_stock_info("TCS.NS")
@@ -102,6 +104,7 @@ def test_info_uses_universe_name_and_yahoo_sector(ticker):
         "sector": "Technology",
         "industry": "IT",
         "exchange": "NSE",
+        "financial_currency": "USD",
     }
 
 
@@ -122,6 +125,7 @@ def test_other_info_failures_degrade(ticker, failure):
         "sector": None,
         "industry": None,
         "exchange": "NSE",
+        "financial_currency": None,
     }
 
 

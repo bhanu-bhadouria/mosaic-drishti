@@ -26,6 +26,10 @@ REASON_TEXT = {
         "which is impossible."
     ),
     # Ratios: why a ratio wasn't calculated
+    rc.NON_INR_REPORTING: (
+        "Not calculated: the company's financial statements aren't reported in rupees "
+        "(see caveats), so they can't be compared with its rupee share price."
+    ),
     rc.FINANCIAL_SECTOR: (
         "Not calculated for financial-sector companies: for a bank or lender, borrowing "
         "is its raw material, so D/E and ROCE aren't meaningful."
@@ -54,6 +58,14 @@ REASON_TEXT = {
         "years (for example, before a bonus issue or merger), so price multiples would mislead."
     ),
 }
+
+
+def not_in_rupees(currency: str | None) -> str:
+    """Why a money figure or EPS is withheld for a stock that doesn't report in INR."""
+    if currency:
+        return f"Not shown: reported in {currency}, not ₹; currency conversion isn't supported yet."
+    return "Not shown: the reporting currency is unknown, so it can't be given in ₹."
+
 
 # A NULL ratio without a stored note: rows ingested before notes existed
 NOT_RECORDED = (

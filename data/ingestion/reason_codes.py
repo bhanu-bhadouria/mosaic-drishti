@@ -24,6 +24,10 @@ NEGATIVE_DEBT = "negative_debt"
 EQUITY_EXCEEDS_ASSETS = "equity_exceeds_assets"
 
 # ── Ratios: why a ratio wasn't calculated ─────────────────────────────────────
+# Statements not in INR (or currency unknown): a rupee price over a foreign-currency
+# EPS is meaningless, so P/E and P/B are NULL. ROE, ROCE and D/E are unaffected:
+# both sides of each are in the same currency, so it cancels.
+NON_INR_REPORTING = "non_inr_reporting"
 FINANCIAL_SECTOR = "financial_sector"  # D/E and ROCE are meaningless for lenders
 SECTOR_UNKNOWN = "sector_unknown"  # treated like financial, to be safe
 MISSING_INPUT = "missing_input"  # a raw value the formula needs is NULL
@@ -37,6 +41,7 @@ SHARE_BASIS_MISMATCH = "share_basis_mismatch"  # EPS on a different share count
 # recorded. E.g. a bank's NULL D/E reports financial_sector, not missing_input:
 # the sector rule would make it NULL even if every input were present.
 RATIO_REASON_PRIORITY = (
+    NON_INR_REPORTING,
     FINANCIAL_SECTOR,
     SECTOR_UNKNOWN,
     MISSING_INPUT,

@@ -51,6 +51,10 @@ class Stock(Base):
     sector: Mapped[str | None] = mapped_column(String(100))
     industry: Mapped[str | None] = mapped_column(String(100))
     exchange: Mapped[str] = mapped_column(String(10))  # "NSE" or "BSE"
+    # Currency of the financial statements (Yahoo's financialCurrency), e.g. "INR".
+    # Not always the trading currency: Infosys trades in INR but reports in USD.
+    # financial_data amounts are stored as reported, in this currency.
+    financial_currency: Mapped[str | None] = mapped_column(String(3))
     is_active: Mapped[bool] = mapped_column(default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

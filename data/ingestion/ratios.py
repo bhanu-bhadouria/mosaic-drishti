@@ -35,7 +35,10 @@ FINANCIAL_SECTORS = {"Financial Services"}
 
 
 def compute_ratios(
-    fin: pd.DataFrame, prices: pd.DataFrame, is_financial: bool | None
+    fin: pd.DataFrame,
+    prices: pd.DataFrame,
+    is_financial: bool | None,
+    financial_currency: str | None = "INR",
 ) -> pd.DataFrame:
     """Calculate the five ratios for annual financial periods.
 
@@ -44,6 +47,9 @@ def compute_ratios(
     prices: date and close for the same stock.
     is_financial: None (sector unknown) is treated like True, so a bank whose
     sector lookup failed never gets a meaningless D/E or ROCE.
+    financial_currency: the statements' currency. Unless it's "INR" (None, unknown,
+    included), P/E and P/B are NULL: the price is in rupees. ROE, ROCE and D/E are
+    kept, since each divides two figures in the same currency.
 
     Returns id, RATIO_COLUMNS and ratio_notes. A ratio is NULL wherever it would
     be meaningless; no division is ever done by zero or a negative denominator.
@@ -85,6 +91,7 @@ def compute_ratios(
     equity_ok = equity > 0
     capital_ok = capital_employed > 0
     eps_ok = eps > 0
+    inr_ok = financial_currency == "INR"
 
     # The share count each EPS was calculated on, compared with the most recent
     # usable period's (rows are sorted by date). If none is usable, latest is NaN
@@ -100,7 +107,7 @@ def compute_ratios(
     df["roe"] = ni / equity.where(equity_ok)
     df["debt_to_equity"] = df["total_debt"] / equity.where(equity_ok & sector_ok)
     df["roce"] = df["ebit"] / capital_employed.where(capital_ok & sector_ok)
-    df["pe_ratio"] = price / eps.where(eps_ok & price.notna() & basis_ok)
+    df["pe_ratio"] = price / eps.where(eps_ok & price.notna() & basis_ok & inr_ok)
     # P/B = price / book value per share = (price / EPS) * (net income / equity) = P/E * ROE.
     # Needs no share count, and inherits the share-basis check from P/E.
     # Limitation: P/B is therefore NULL for loss years (EPS <= 0), even though a
@@ -123,6 +130,7 @@ def compute_ratios(
         rc.NON_POSITIVE_EQUITY: ~equity_ok & ~missing["equity"],
     }
     pe_reasons = {
+        rc.NON_INR_REPORTING: pd.Series(not inr_ok, index=df.index),
         rc.MISSING_INPUT: missing["eps"] | missing["net_income"],
         rc.LOSS_YEAR: eps <= 0,
         rc.NO_PRICE_NEAR_PERIOD_END: price.isna(),
@@ -196,10 +204,12 @@ def update_ratios(session: Session, stock_id: int) -> int:
         ),
         conn,
     )
-    sector = session.scalar(select(Stock.sector).where(Stock.id == stock_id))
+    sector, currency = session.execute(
+        select(Stock.sector, Stock.financial_currency).where(Stock.id == stock_id)
+    ).one()
     is_financial = None if sector is None else sector in FINANCIAL_SECTORS
 
-    ratios = compute_ratios(fin, prices, is_financial)
+    ratios = compute_ratios(fin, prices, is_financial, currency)
     # All five columns and their notes for every row, None included: if a
     # re-ingestion nulled a bad EPS, the P/E calculated from it must become NULL
     # too, not survive stale, and a cleared reason must not linger either.

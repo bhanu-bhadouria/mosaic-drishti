@@ -60,6 +60,25 @@ unexplained or unverified, so treat the affected values with care.
   replaced the NULLs with the corrected EPS and cleared the notes. The rule stays:
   the same pattern can appear for another stock or another year.
 
+### Infosys reports its financial statements in US dollars
+
+- **Caveat code:** `non_inr_reporting`, attached automatically to the financial summary
+  of any stock whose statements aren't in INR (`agents/tools/financials.py`).
+- **Evidence (found by an agent run, 2026-12-01):** `t.info["financialCurrency"]` is
+  `USD` for INFY.NS, while `t.info["currency"]` (the trading currency) is `INR`. The
+  stored FY2026 revenue was 20.16 bn, about Infosys's revenue in USD, and was shown as
+  "₹2,016 crore"; EPS 0.80 was shown as ₹0.80, giving a P/E of 1,563. The other 19
+  stocks report in INR.
+- **Which numbers are wrong:** every money figure and EPS (wrong unit), and P/E and P/B
+  (a rupee price over dollar earnings). ROE, ROCE and D/E are **correct**: both sides
+  of each ratio are in dollars, so the currency cancels.
+- **Handling:** ingestion stores `stocks.financial_currency`. `financial_data` keeps the
+  amounts as reported, in that currency. `compute_ratios()` nulls P/E and P/B with
+  ratio note `non_inr_reporting`; the financial summary withholds every money figure
+  and EPS with a reason, and keeps ROE, ROCE and D/E. An unknown currency is treated
+  like a foreign one (the safe side, as with an unknown sector).
+- **Future fix:** currency conversion, under Planned improvements.
+
 ### Banks don't report EBIT or current liabilities
 
 - **Caveat code:** `financial_sector_fields`, attached automatically to matching tool results
@@ -154,6 +173,16 @@ unexplained or unverified, so treat the affected values with care.
 ---
 
 ## Planned improvements
+
+### Convert non-INR statements to rupees
+
+- Today a non-INR company's money figures, EPS, P/E and P/B are withheld (see Infosys
+  above).
+- **Plan:** convert at the right rate for each figure: income-statement and cash-flow
+  amounts (revenue, net income, EBIT, EPS) at the **average** rate over the period;
+  balance-sheet amounts (debt, equity, assets, liabilities) at the **period-end** rate.
+  Needs a source of historical USD/INR rates, stored per period.
+- Then P/E and P/B can use the converted EPS. Not worth it yet for one stock in 20.
 
 ### Incremental daily fetch plus weekly full refresh
 

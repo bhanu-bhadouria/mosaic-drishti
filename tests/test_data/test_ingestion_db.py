@@ -27,6 +27,7 @@ TCS_INFO = {
     "sector": "Technology",
     "industry": "IT",
     "exchange": "NSE",
+    "financial_currency": "INR",
 }
 FY26 = date(2026, 3, 31)
 
@@ -93,17 +94,39 @@ def test_store_prices_twice_is_idempotent_and_updates(db_session, make_prices):
     )
 
 
-def test_upsert_stock_keeps_sector_when_info_failed(db_session):
+def test_upsert_stock_keeps_sector_and_currency_when_info_failed(db_session):
     first_id = upsert_stock(db_session, "TCS.NS", TCS_INFO)
-    second_id = upsert_stock(
-        db_session, "TCS.NS", {**TCS_INFO, "sector": None, "industry": None}
-    )
+    failed = {**TCS_INFO, "sector": None, "industry": None, "financial_currency": None}
+    second_id = upsert_stock(db_session, "TCS.NS", failed)
 
     assert first_id == second_id
     stock = db_session.execute(
-        select(Stock.sector, Stock.industry).where(Stock.id == first_id)
+        select(Stock.sector, Stock.industry, Stock.financial_currency).where(
+            Stock.id == first_id
+        )
     ).one()
-    assert (stock.sector, stock.industry) == ("Technology", "IT")
+    assert tuple(stock) == ("Technology", "IT", "INR")
+
+
+def test_update_ratios_reads_the_stored_currency(db_session):
+    stock_id = upsert_stock(
+        db_session, "INFY.NS", {**TCS_INFO, "financial_currency": "USD"}
+    )
+    price = {"date": FY26, "open_price": 200.0, "high": 200.0, "low": 200.0}
+    price |= {"close": 200.0, "adjusted_close": 200.0, "volume": 1.0}
+    store_prices(db_session, stock_id, pd.DataFrame([price]))
+    store_financials(db_session, stock_id, _valid_financials())
+    update_ratios(db_session, stock_id)
+
+    row = db_session.scalars(
+        select(FinancialData).where(FinancialData.stock_id == stock_id)
+    ).one()
+    assert row.pe_ratio is None and row.pb_ratio is None
+    assert row.ratio_notes == {
+        "pe_ratio": "non_inr_reporting",
+        "pb_ratio": "non_inr_reporting",
+    }
+    assert row.roe is not None and row.debt_to_equity is not None
 
 
 def test_store_financials_none_overwrites_stored_eps(db_session):

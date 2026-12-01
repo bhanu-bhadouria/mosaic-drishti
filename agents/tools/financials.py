@@ -19,9 +19,9 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agents.tools.caveats import SECTOR_UNKNOWN, caveats_for
+from agents.tools.caveats import SECTOR_UNKNOWN, caveats_for, non_inr_reporting
 from agents.tools.fiscal import fiscal_label
-from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT
+from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT, not_in_rupees
 from agents.tools.schemas import (
     Metric,
     StrictModel,
@@ -122,13 +122,17 @@ def _metric(
     return Metric(unit=unit, reason=reason)
 
 
-def _period(row: FinancialData) -> QuarterlyPeriod:
+def _period(row: FinancialData, withheld: str | None = None) -> QuarterlyPeriod:
+    """One period. withheld: if set, every raw figure (all money or EPS) is replaced
+    by this reason, because the statements aren't in rupees."""
     validation = row.validation_notes or {}
     fields = {
         "period_label": fiscal_label(row.period_type, row.period_date),
         "period_end": row.period_date,
         **{
-            field: _metric(
+            field: Metric(unit=unit, reason=withheld)
+            if withheld
+            else _metric(
                 getattr(row, col), unit, convert, validation.get(col), NOT_REPORTED
             )
             for col, (field, unit, convert) in _RAW.items()
@@ -204,6 +208,11 @@ def _financial_summary(
         )
 
     caveats = [SECTOR_UNKNOWN] if stock.sector is None else []
+    # Stored amounts are in the reporting currency; only INR can be shown as ₹
+    withheld = None
+    if stock.financial_currency != "INR":
+        withheld = not_in_rupees(stock.financial_currency)
+        caveats.append(non_inr_reporting(stock.financial_currency))
     caveats += caveats_for(
         stock.symbol,
         stock.sector,
@@ -220,7 +229,7 @@ def _financial_summary(
         periods_requested=periods,
         periods_available=len(rows),
         note=QUARTERLY_NOTE if period_type == "quarterly" else None,
-        periods=[_period(row) for row in rows],
+        periods=[_period(row, withheld) for row in rows],
     )
 
 

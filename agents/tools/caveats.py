@@ -20,6 +20,19 @@ SECTOR_UNKNOWN = Caveat(
 )
 
 
+def non_inr_reporting(currency: str | None) -> Caveat:
+    """For a stock whose statements aren't in rupees (or whose currency is unknown)."""
+    reported = f"in {currency}" if currency else "in an unknown currency"
+    return Caveat(
+        code="non_inr_reporting",
+        message=(
+            f"Financial statements are reported {reported}, not rupees, and currency "
+            "conversion isn't supported yet. Money figures, EPS, P/E and P/B are left out; "
+            "ROE, ROCE and D/E are shown, since both sides of each are in the same currency."
+        ),
+    )
+
+
 class KnownIssue(StrictModel):
     """One known data issue and the results it applies to.
 

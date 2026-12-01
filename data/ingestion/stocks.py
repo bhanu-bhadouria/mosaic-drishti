@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def fetch_stock_info(symbol: str) -> dict:
-    """Return name, sector, industry and exchange for a symbol in the universe.
+    """Return name, sector, industry, exchange and statement currency for a symbol.
 
     t.info is slow and unreliable, so a failure degrades to sector and industry
     set to None rather than failing the ticker. The exception is a rate limit:
@@ -48,6 +48,8 @@ def fetch_stock_info(symbol: str) -> dict:
         "sector": info.get("sector") or None,
         "industry": info.get("industry") or None,
         "exchange": info.get("fullExchangeName") or settings.DEFAULT_MARKET,
+        # The financial statements' currency, not the trading currency ("currency")
+        "financial_currency": info.get("financialCurrency") or None,
     }
 
 
@@ -64,6 +66,9 @@ def upsert_stock(session: Session, symbol: str, info: dict) -> int:
             # A failed info lookup sends None; keep the stored value instead of erasing it
             "sector": func.coalesce(stmt.excluded.sector, Stock.sector),
             "industry": func.coalesce(stmt.excluded.industry, Stock.industry),
+            "financial_currency": func.coalesce(
+                stmt.excluded.financial_currency, Stock.financial_currency
+            ),
             "exchange": stmt.excluded.exchange,
             # onupdate=func.now() doesn't fire for ON CONFLICT DO UPDATE, so set it here
             "updated_at": func.now(),
