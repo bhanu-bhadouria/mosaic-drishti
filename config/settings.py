@@ -33,7 +33,7 @@ class Settings:
 
     # ── LLM ───────────────────────────────────────────────────────────────────
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
-    LLM_MODEL: str = "gpt-4.1-mini"
+    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "")  # Set in .env; never hardcoded
     LLM_MAX_TOKENS: int = 4096
     LLM_TEMPERATURE: float = 0.2  # Low temperature = more consistent reasoning
 
