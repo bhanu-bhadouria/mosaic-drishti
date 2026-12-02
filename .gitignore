@@ -52,3 +52,6 @@ htmlcov/
 
 # Eval results (the committed baseline is evals/fundamental/baseline.json)
 evals/*/results/
+
+# Database snapshots (make snapshot / make restore)
+backups/

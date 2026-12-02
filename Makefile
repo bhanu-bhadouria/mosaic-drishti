@@ -3,7 +3,7 @@
 # Run `make help` to see all available commands
 # ─────────────────────────────────────────────────────
 
-.PHONY: help install shell ingest ask eval eval-baseline langfuse-up langfuse-down test test-integration lint clean logs run
+.PHONY: help install shell ingest snapshot restore ask eval eval-baseline langfuse-up langfuse-down test test-integration lint clean logs run
 
 # ── Help ─────────────────────────────────────────────
 help:
@@ -12,7 +12,9 @@ help:
 	@echo "─────────────────────────────────────"
 	@echo "make install   → Install all dependencies"
 	@echo "make shell     → Activate Poetry shell"
-	@echo "make ingest    → Ingest prices + financials (SYMBOLS=\"TCS.NS INFY.NS\" for a subset)"
+	@echo "make ingest    → Snapshot the database, then ingest (SYMBOLS=\"TCS.NS INFY.NS\" for a subset)"
+	@echo "make snapshot  → Snapshot the database into backups/ (keeps the last 5)"
+	@echo "make restore SNAPSHOT=backups/<file>.dump → Restore a snapshot"
 	@echo "make ask Q=\"...\" → Ask Agent 1 a question (real OpenAI call)"
 	@echo "make eval      → Run Agent 1's eval set, 3x per case (CASE=id for one case)"
 	@echo "make eval-baseline → Run the eval set and save it as the baseline"
@@ -35,10 +37,18 @@ shell:
 	poetry shell
 
 # ── Data ingestion ───────────────────────────────────
-# Exits non-zero if any ticker failed (partial results still exit 0)
+# Snapshots the database first (no snapshot, no ingest). Exits non-zero if any
+# ticker failed (partial results still exit 0)
 SYMBOLS ?=
-ingest:
+ingest: snapshot
 	poetry run python -m data.ingestion $(SYMBOLS)
+
+snapshot:
+	scripts/db_snapshot.sh
+
+SNAPSHOT ?=
+restore:
+	scripts/db_restore.sh "$(SNAPSHOT)"
 
 # ── Agent 1 (manual check against the real model; not in CI) ──
 Q ?=

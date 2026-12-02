@@ -35,7 +35,17 @@ make ingest                              # the whole universe
 make ingest SYMBOLS="TCS.NS INFY.NS"     # just these symbols
 ```
 
-`make ingest` runs `python -m data.ingestion`. It finishes with a summary such as
+`make ingest` first snapshots the database into `backups/` (git-ignored; the last 5
+are kept), then runs `python -m data.ingestion`. To go back to a snapshot:
+
+```bash
+make restore SNAPSHOT=backups/mosaic_drishti_<timestamp>.dump
+```
+
+A restore snapshots the current state first (`..._pre-restore.dump`), so it can be
+undone, and runs in one transaction.
+
+`make ingest` It finishes with a summary such as
 `20 tickers: 19 ok, 1 partial, 0 failed`, and exits non-zero if any ticker failed,
 so a scheduler can tell when a run needs attention.
 
