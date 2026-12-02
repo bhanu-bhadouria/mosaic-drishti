@@ -1,5 +1,6 @@
 """statement_basis: the one check for statements that can't be shown as ₹ Ind AS figures."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -64,3 +65,14 @@ def test_every_override_is_in_the_universe_has_text_and_is_documented():
         assert override.code in sb.OVERRIDE_TEXT, override.code
         assert f"`{override.code}`" in text, override.code
         assert override.known_issue.startswith("docs/data_known_issues.md#")
+        anchor = override.known_issue.split("#", 1)[1]
+        assert anchor in _anchors(text), anchor
+
+
+def _anchors(markdown: str) -> set[str]:
+    """GitHub's heading anchors: lower case, punctuation dropped, spaces to hyphens."""
+    return {
+        re.sub(r"[^\w\- ]", "", line.lstrip("#").strip().lower()).replace(" ", "-")
+        for line in markdown.splitlines()
+        if line.startswith("#")
+    }

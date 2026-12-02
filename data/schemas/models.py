@@ -70,6 +70,9 @@ class Stock(Base):
     research_cache: Mapped[list["ResearchCache"]] = relationship(
         back_populates="stock", cascade="all, delete-orphan"
     )
+    corporate_actions: Mapped[list["CorporateAction"]] = relationship(
+        back_populates="stock", cascade="all, delete-orphan"
+    )
 
     def __repr__(self) -> str:
         return f"<Stock {self.symbol}>"
@@ -96,6 +99,31 @@ class PriceHistory(Base):
 
     def __repr__(self) -> str:
         return f"<PriceHistory {self.stock_id} {self.date}>"
+
+
+class CorporateAction(Base):
+    """A share split or bonus issue, from Yahoo's price history.
+
+    Yahoo records bonus issues as splits, so which one it was isn't known.
+    split_ratio is new shares per old share: 2 for a 1:1 bonus or a 1-into-2
+    split. Yahoo restates earlier EPS and prices for every one of these.
+    """
+
+    __tablename__ = "corporate_actions"
+    __table_args__ = (
+        UniqueConstraint("stock_id", "date", name="uq_corporate_action_stock_date"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    stock_id: Mapped[int] = mapped_column(ForeignKey("stocks.id"))
+    date: Mapped[date]
+    split_ratio: Mapped[Decimal] = mapped_column(Numeric(12, 6))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    stock: Mapped["Stock"] = relationship(back_populates="corporate_actions")
+
+    def __repr__(self) -> str:
+        return f"<CorporateAction {self.stock_id} {self.date} x{self.split_ratio}>"
 
 
 class FinancialData(Base):

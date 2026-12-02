@@ -12,14 +12,14 @@ get_financial_summary(...) opens a read-only session around it.
 
 import logging
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agents.tools.caveats import SECTOR_UNKNOWN, caveats_for
+from agents.tools.caveats import SECTOR_UNKNOWN, caveats_for, corporate_action_adjusted
 from agents.tools.fiscal import fiscal_label
 from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT
 from agents.tools.statement_basis import SHOW_ALL, StatementBasis, statement_basis
@@ -33,13 +33,16 @@ from agents.tools.schemas import (
 )
 from agents.tools.symbols import require_symbol
 from data.database import get_read_session
-from data.schemas.models import FinancialData, Stock
+from data.schemas.models import CorporateAction, FinancialData, Stock
 
 logger = logging.getLogger(__name__)
 
 MIN_PERIODS, MAX_PERIODS = 1, 8
 
 QUARTERLY_NOTE = "Ratios are calculated for annual periods only."
+
+# How far before its end date a period starts, for spotting corporate actions
+_PERIOD_LENGTH = {"annual": timedelta(days=365), "quarterly": timedelta(days=92)}
 
 
 class QuarterlyPeriod(StrictModel):
@@ -167,6 +170,20 @@ def _period(row: FinancialData, basis: StatementBasis = SHOW_ALL) -> QuarterlyPe
     )
 
 
+def _corporate_actions(
+    session: Session, stock_id: int, period_type: str, rows: list[FinancialData]
+) -> list[tuple[date, float]]:
+    """Splits and bonus issues from the start of the oldest returned period on.
+    Later ones count too: they restate every earlier EPS and price."""
+    start = min(row.period_date for row in rows) - _PERIOD_LENGTH[period_type]
+    actions = session.scalars(
+        select(CorporateAction)
+        .where(CorporateAction.stock_id == stock_id, CorporateAction.date > start)
+        .order_by(CorporateAction.date)
+    ).all()
+    return [(a.date, float(a.split_ratio)) for a in actions]
+
+
 def _financial_summary(
     session: Session, symbol: str, period_type: str = "annual", periods: int = 4
 ) -> FinancialSummary | ToolError:
@@ -215,6 +232,9 @@ def _financial_summary(
     basis = statement_basis(stock.symbol, stock.financial_currency)
     if basis.caveat:
         caveats.append(basis.caveat)
+    actions = _corporate_actions(session, stock.id, period_type, rows)
+    if actions:
+        caveats.append(corporate_action_adjusted(actions))
     caveats += caveats_for(
         stock.symbol,
         stock.sector,

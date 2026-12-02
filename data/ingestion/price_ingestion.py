@@ -35,6 +35,10 @@ PRICE_COLUMNS = {
 
 PRICE_FIELDS = ["open_price", "high", "low", "close", "adjusted_close"]
 
+# New shares per old share on the day of a split or bonus issue (Yahoo records
+# bonus issues as splits); 0 on every other day
+SPLIT_COLUMN = "Stock Splits"
+
 # Yahoo reports values like high=3899.9999 against close=3900.0; don't reject those
 PRICE_TOLERANCE = 0.01
 
@@ -45,7 +49,8 @@ MARKET_TZ = ZoneInfo(settings.MARKET_TIMEZONE)
 def fetch_prices(symbol: str, period: str | None = None) -> pd.DataFrame:
     """Download daily OHLCV for one symbol, with columns named after PriceHistory.
 
-    Returns columns: date, open_price, high, low, close, adjusted_close, volume.
+    Returns columns: date, open_price, high, low, close, adjusted_close, volume,
+    split_ratio (NaN except on a split or bonus day; see corporate_actions.py).
     Raises UnknownTickerError (before any network call) or NoDataError, and
     RuntimeError if yfinance's columns change.
     """
@@ -58,11 +63,12 @@ def fetch_prices(symbol: str, period: str | None = None) -> pd.DataFrame:
     # "no data" for every ticker. history() returns the same data (verified on
     # 1.3.0) but lets YFRateLimitError propagate. Its index is tz-aware (IST);
     # .date below gives the same exchange dates.
-    raw = yf.Ticker(symbol).history(period=period, auto_adjust=False, actions=False)
+    # actions=True adds the split column from the same request
+    raw = yf.Ticker(symbol).history(period=period, auto_adjust=False, actions=True)
     if raw.empty:
         raise NoDataError(symbol)
 
-    missing = [col for col in PRICE_COLUMNS if col not in raw.columns]
+    missing = [col for col in [*PRICE_COLUMNS, SPLIT_COLUMN] if col not in raw.columns]
     if missing:
         # Systemic (yfinance changed its output), not a per-ticker problem, so it must stop the run
         raise RuntimeError(
@@ -71,6 +77,8 @@ def fetch_prices(symbol: str, period: str | None = None) -> pd.DataFrame:
 
     df = raw[list(PRICE_COLUMNS)].rename(columns=PRICE_COLUMNS)
     df.insert(0, "date", raw.index.date)
+    splits = raw[SPLIT_COLUMN]
+    df["split_ratio"] = splits.where(splits > 0).to_numpy()
     logger.info("Fetched %d rows for %s", len(df), symbol)
     return df.reset_index(drop=True)
 

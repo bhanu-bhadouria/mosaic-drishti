@@ -10,11 +10,18 @@ from data.ingestion import financials_ingestion, price_ingestion, stocks
 from data.ingestion.exceptions import IngestionError, NoDataError, UnknownTickerError
 
 
-def _history(columns=("Open", "High", "Low", "Close", "Adj Close", "Volume"), rows=2):
+PRICE_AND_ACTIONS = ("Open", "High", "Low", "Close", "Adj Close", "Volume")
+
+
+def _history(columns=PRICE_AND_ACTIONS, rows=2, splits=None):
     index = pd.date_range("2024-01-01", periods=rows, tz="Asia/Kolkata")
-    return pd.DataFrame(
+    df = pd.DataFrame(
         {c: [100.0 + i for i in range(rows)] for c in columns}, index=index
     )
+    # With actions=True, yfinance adds these: 0 on days without an event
+    df["Dividends"] = 0.0
+    df["Stock Splits"] = splits if splits is not None else 0.0
+    return df
 
 
 @pytest.fixture
@@ -65,7 +72,9 @@ def test_prices_are_reshaped_to_db_columns(ticker):
         "close",
         "adjusted_close",
         "volume",
+        "split_ratio",
     ]
+    assert df["split_ratio"].isna().all()  # no split on either day
     assert [d.isoformat() for d in df["date"]] == [
         "2024-01-01",
         "2024-01-02",
@@ -76,8 +85,21 @@ def test_period_defaults_to_settings_and_unadjusted_prices(ticker):
     ticker.return_value.history.return_value = _history()
     price_ingestion.fetch_prices("TCS.NS")
     ticker.return_value.history.assert_called_once_with(
-        period="5y", auto_adjust=False, actions=False
+        period="5y", auto_adjust=False, actions=True
     )
+
+
+def test_a_split_or_bonus_day_keeps_its_ratio(ticker):
+    ticker.return_value.history.return_value = _history(rows=3, splits=[0.0, 2.0, 0.0])
+    df = price_ingestion.fetch_prices("TCS.NS")
+    assert df["split_ratio"].tolist()[1] == 2.0
+    assert df["split_ratio"].isna().tolist() == [True, False, True]
+
+
+def test_missing_split_column_is_systemic(ticker):
+    ticker.return_value.history.return_value = _history().drop(columns="Stock Splits")
+    with pytest.raises(RuntimeError, match="Stock Splits"):
+        price_ingestion.fetch_prices("TCS.NS")
 
 
 # ── fetch_stock_info ──────────────────────────────────────────────────────────

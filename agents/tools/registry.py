@@ -118,6 +118,8 @@ GET_FINANCIAL_SUMMARY = ToolSpec(
         "EBIT, EPS, total debt, equity, total assets and current liabilities, and for annual "
         "periods ROE, ROCE, D/E, P/E and P/B. There are no margins or cash flows; you may "
         "compute a margin from the figures given, and say that you did. "
+        "EPS and share prices are adjusted for bonus issues and splits, so EPS from "
+        "before one is lower than first reported. "
         "Money is in ₹ crore; fractions are 0.2 = 20%. Ratios are annual only, so ask for "
         "annual periods when you need them. Every missing value carries a reason: quote it "
         "rather than estimating a number. Mention any caveats when you use the numbers they "

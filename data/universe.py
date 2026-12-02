@@ -62,7 +62,17 @@ class StatementBasisOverride:
     known_issue: str  # its entry in docs/data_known_issues.md
 
 
-STATEMENT_BASIS_OVERRIDES: dict[str, StatementBasisOverride] = {}
+STATEMENT_BASIS_OVERRIDES: dict[str, StatementBasisOverride] = {
+    "HDFCBANK.NS": StatementBasisOverride(
+        code="hdfc_us_gaap_statements",
+        reason=(
+            "Yahoo's statement figures for HDFC Bank are the US GAAP ones from its SEC "
+            "20-F (equity, net income, EPS and debt match it exactly for FY2023-FY2025), "
+            "not the Indian GAAP figures in its annual report."
+        ),
+        known_issue="docs/data_known_issues.md#hdfc-banks-figures-are-us-gaap-not-indian-gaap",
+    ),
+}
 
 
 def get_all_tickers() -> list[str]:

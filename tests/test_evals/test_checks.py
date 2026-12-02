@@ -65,9 +65,11 @@ def test_the_case_file_loads_and_names_only_real_tools():
         assert set(c.must_not_call) <= tools, c.id
 
 
-def test_the_hdfc_fact_comes_from_the_annual_report():
+def test_the_hdfc_fact_is_kept_but_inactive_while_its_data_is_withheld():
     hdfc = load_cases(CASES)[0]
     assert hdfc.facts[0].value == 581514.36
+    assert hdfc.facts[0].active is False
+    assert checks.check_facts(hdfc, result("Equity was ₹8,16,740 crore.")) is None
     assert hdfc.facts[0].source.endswith("Consolidated Balance Sheet, p. 476")
     assert [c.id for c in load_cases(CASES) if c.skip_reason] == []
 

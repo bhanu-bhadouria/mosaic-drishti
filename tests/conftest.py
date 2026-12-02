@@ -71,6 +71,7 @@ def make_prices():
                 "close": 101.0,
                 "adjusted_close": 100.5,
                 "volume": 1000.0,
+                "split_ratio": float("nan"),  # no split or bonus on any day
             }
         )
 

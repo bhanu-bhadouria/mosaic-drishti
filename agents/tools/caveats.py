@@ -33,6 +33,23 @@ def non_inr_reporting(currency: str | None) -> Caveat:
     )
 
 
+def corporate_action_adjusted(events: list[tuple[date, float]]) -> Caveat:
+    """For results whose periods span a share split or bonus issue: (date, new
+    shares per old share), oldest first."""
+    described = "; ".join(
+        f"{d.day} {d:%b %Y} (each share became {ratio:g})" for d, ratio in events
+    )
+    return Caveat(
+        code="corporate_action_adjusted",
+        message=(
+            f"A bonus issue or share split happened on {described}. EPS and share prices "
+            "from before it are restated to today's share count, so they are lower than "
+            "first reported by that factor; P/E is unaffected. The data source records "
+            "bonus issues as splits, so it doesn't say which this was."
+        ),
+    )
+
+
 class KnownIssue(StrictModel):
     """One known data issue and the results it applies to.
 
@@ -79,17 +96,6 @@ class KnownIssue(StrictModel):
 
 # Order here is the order caveats appear in results
 KNOWN_ISSUES = [
-    KnownIssue(
-        code="hdfc_equity_unverified",
-        message=(
-            "Shareholders' equity jumped about 2.4× after the July 2023 merger with HDFC Ltd, "
-            "and may include minority interests or reflect the mid-year merger, so ROE and "
-            "P/B may be understated. Not yet checked against the annual report."
-        ),
-        symbols={"HDFCBANK.NS"},
-        fields={"stockholders_equity", "roe", "pb_ratio"},
-        from_period=date(2024, 3, 31),
-    ),
     KnownIssue(
         code="financial_sector_fields",
         message=(

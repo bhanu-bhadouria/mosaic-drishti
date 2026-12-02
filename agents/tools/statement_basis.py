@@ -33,7 +33,24 @@ class OverrideText:
 
 
 # What the user is told for each override code in data/universe.py
-OVERRIDE_TEXT: dict[str, OverrideText] = {}
+OVERRIDE_TEXT: dict[str, OverrideText] = {
+    "hdfc_us_gaap_statements": OverrideText(
+        reason=(
+            "Not shown: our data source has HDFC Bank's US GAAP figures, not the Indian "
+            "GAAP figures in its annual report, so they can't be compared with other "
+            "Indian companies (see caveats)."
+        ),
+        caveat=(
+            "Our data source (Yahoo Finance) gives HDFC Bank's US GAAP figures, from its "
+            "US SEC filing, not the Indian GAAP figures in its annual report. Under US GAAP "
+            "the 2023 merger with HDFC Ltd added goodwill and valued the new shares at "
+            "market price, so equity and the figures built on it differ from the annual "
+            "report and aren't comparable with other Indian banks. Every financial "
+            "statement figure and ratio is withheld until an Indian GAAP source is added; "
+            "share prices and returns are unaffected."
+        ),
+    ),
+}
 
 
 @dataclass(frozen=True)

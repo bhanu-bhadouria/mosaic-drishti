@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agents.tools.caveats import KNOWN_ISSUES, caveats_for
+from agents.tools.caveats import KNOWN_ISSUES, caveats_for, corporate_action_adjusted
 from agents.tools.financials import _RATIOS, _RAW
 from agents.tools.profile import PROFILE_FIELDS
 
@@ -19,17 +19,21 @@ def codes(*args, **kwargs) -> list[str]:
     return [c.code for c in caveats_for(*args, **kwargs)]
 
 
-def test_hdfc_after_the_merger():
-    assert codes("HDFCBANK.NS", BANK, ANNUAL_FIELDS, [FY26, FY25]) == [
-        "hdfc_equity_unverified",
-        "financial_sector_fields",
-    ]  # and not leases_in_total_debt: that's for non-financial stocks
-
-
-def test_hdfc_before_the_merger_gets_no_merger_caveat():
-    assert codes("HDFCBANK.NS", BANK, ANNUAL_FIELDS, [FY23]) == [
+@pytest.mark.parametrize("periods", [[FY26, FY25], [FY23]])
+def test_a_bank_gets_the_sector_caveat_only(periods):
+    # Not leases_in_total_debt: that's for non-financial stocks. HDFC Bank's US
+    # GAAP caveat comes from agents/tools/statement_basis.py, not this registry.
+    assert codes("HDFCBANK.NS", BANK, ANNUAL_FIELDS, periods) == [
         "financial_sector_fields"
     ]
+
+
+def test_corporate_action_caveat_names_each_event():
+    caveat = corporate_action_adjusted([(date(2025, 8, 26), 2.0), (FY26, 1.5)])
+    assert caveat.code == "corporate_action_adjusted"
+    assert "26 Aug 2025 (each share became 2); 31 Mar 2026 (each share became 1.5)" in (
+        caveat.message
+    )
 
 
 def test_tcs_fy2026():

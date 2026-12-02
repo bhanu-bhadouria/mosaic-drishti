@@ -26,6 +26,7 @@ from data.ingestion.financials_ingestion import (
     store_financials,
     validate_financials,
 )
+from data.ingestion.corporate_actions import splits_in, store_splits
 from data.ingestion.price_ingestion import fetch_prices, store_prices, validate_prices
 from data.ingestion.ratios import update_ratios
 from data.ingestion.stocks import fetch_stock_info, upsert_stock
@@ -89,7 +90,11 @@ def ingest_ticker(symbol: str) -> TickerResult:
     """
     # Phase 1: network only. No session is open, so no connection is held while Yahoo is slow
     info = _with_retry(fetch_stock_info, symbol)
-    prices, rejected_prices = validate_prices(symbol, _with_retry(fetch_prices, symbol))
+    fetched = _with_retry(fetch_prices, symbol)
+    splits = splits_in(
+        fetched
+    )  # before validation: a rejected price row keeps its split
+    prices, rejected_prices = validate_prices(symbol, fetched)
 
     financials, fin_rejections, financials_error = None, [], None
     try:
@@ -104,6 +109,7 @@ def ingest_ticker(symbol: str) -> TickerResult:
     with SessionLocal() as s, s.begin():
         stock_id = upsert_stock(s, symbol, info)
         prices_written = store_prices(s, stock_id, prices)
+        store_splits(s, stock_id, splits)
         if financials is not None:
             financials_written = store_financials(s, stock_id, financials)
         # Always: reads stored financials, so earlier runs' figures get today's prices

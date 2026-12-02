@@ -36,6 +36,10 @@ class Fact(_Strict):
     unit: Literal["INR_crore", "percent", "INR_per_share", "times"]
     tolerance: float = Field(gt=0, description="Relative: 0.01 means within 1%.")
     source: str
+    active: bool = Field(
+        default=True,
+        description="False: kept for later but not checked (e.g. its data is withheld).",
+    )
 
 
 class Case(_Strict):
@@ -52,7 +56,7 @@ class Case(_Strict):
     @property
     def skip_reason(self) -> str | None:
         """Why the case can't run yet: a fact without its value."""
-        missing = [f.name for f in self.facts if f.value is None]
+        missing = [f.name for f in self.facts if f.active and f.value is None]
         if missing:
             return f"fact {', '.join(missing)} has no value yet (TODO in cases.yaml)"
         return None
@@ -276,10 +280,11 @@ def _fact_numbers(answer: str, unit: str) -> list[float]:
 
 
 def check_facts(case: Case, result: AgentResult) -> CheckResult | None:
-    if not case.facts:
+    active = [f for f in case.facts if f.active]
+    if not active:
         return None
     wrong = []
-    for fact in case.facts:
+    for fact in active:
         assert fact.value is not None, "skipped cases never reach the checks"
         stated = _fact_numbers(result.answer or "", fact.unit)
         if not any(

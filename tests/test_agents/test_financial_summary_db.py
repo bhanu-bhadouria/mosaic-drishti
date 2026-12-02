@@ -4,6 +4,7 @@ from datetime import date
 
 import pandas as pd
 import pytest
+from sqlalchemy import select
 
 from agents.tools.financials import (
     QUARTERLY_NOTE,
@@ -14,10 +15,12 @@ from agents.tools.financials import (
 )
 from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT
 from agents.tools.schemas import ToolError
+from data.ingestion.corporate_actions import store_splits
 from data.ingestion.financials_ingestion import store_financials
 from data.ingestion.price_ingestion import store_prices
 from data.ingestion.ratios import update_ratios
 from data.ingestion.stocks import upsert_stock
+from data.schemas.models import Stock
 
 pytestmark = pytest.mark.integration
 
@@ -106,14 +109,49 @@ def test_annual_rows_carry_values_and_recorded_reasons(db_session, tcs):
 
 def test_bank_de_gets_the_financial_sector_sentence(db_session):
     bank = {**INFO, "sector": "Financial Services"}
-    _ingest(db_session, "HDFCBANK.NS", bank, [_period("annual", FY26)])
-    result = _financial_summary(db_session, "HDFCBANK.NS")
+    _ingest(db_session, "ICICIBANK.NS", bank, [_period("annual", FY26)])
+    result = _financial_summary(db_session, "ICICIBANK.NS")
     assert result.periods[0].debt_to_equity.reason == REASON_TEXT["financial_sector"]
-    # FY2026 is after the merger, and the stock is a bank: both registry caveats
-    assert [c.code for c in result.caveats] == [
-        "hdfc_equity_unverified",
-        "financial_sector_fields",
-    ]
+    assert [c.code for c in result.caveats] == ["financial_sector_fields"]
+
+
+@pytest.mark.parametrize("period_type", ["annual", "quarterly"])
+def test_hdfc_bank_withholds_every_statement_figure_and_ratio(db_session, period_type):
+    bank = {**INFO, "sector": "Financial Services"}
+    _ingest(db_session, "HDFCBANK.NS", bank, [_period(period_type, FY26)])
+    result = _financial_summary(db_session, "HDFCBANK.NS", period_type)
+    period = result.model_dump()["periods"][0]
+    metrics = {k: v for k, v in period.items() if isinstance(v, dict)}
+    assert len(metrics) == (13 if period_type == "annual" else 8)
+    for name, metric in metrics.items():
+        assert metric["value"] is None, name
+        assert "US GAAP" in metric["reason"], name
+    assert result.caveats[0].code == "hdfc_us_gaap_statements"
+    assert "goodwill" in result.caveats[0].message
+    assert "minority" not in result.caveats[0].message
+
+
+def test_a_split_in_or_after_the_returned_periods_gets_a_caveat(db_session, tcs):
+    stock_id = db_session.scalar(select(Stock.id).where(Stock.symbol == "TCS.NS"))
+    store_splits(
+        db_session,
+        stock_id,
+        pd.DataFrame(
+            {"date": [date(2019, 9, 19), date(2025, 8, 26)], "split_ratio": [2.0, 2.0]}
+        ),
+    )
+    result = _financial_summary(db_session, "TCS.NS", "annual", 2)
+    (caveat,) = [c for c in result.caveats if c.code == "corporate_action_adjusted"]
+    assert "26 Aug 2025 (each share became 2)" in caveat.message
+    assert "2019" not in caveat.message  # before the oldest returned period
+    # A single FY2026 period starts after 1 Apr 2025, so August 2025 still counts
+    one = _financial_summary(db_session, "TCS.NS", "annual", 1)
+    assert "corporate_action_adjusted" in [c.code for c in one.caveats]
+
+
+def test_no_split_no_caveat(db_session, tcs):
+    result = _financial_summary(db_session, "TCS.NS")
+    assert "corporate_action_adjusted" not in [c.code for c in result.caveats]
 
 
 def test_quarterly_rows_have_no_ratio_fields_and_one_note(db_session, tcs):

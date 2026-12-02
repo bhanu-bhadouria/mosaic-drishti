@@ -12,26 +12,6 @@ unexplained or unverified, so treat the affected values with care.
 
 ## Open
 
-### HDFC Bank equity looks too high after the merger, so ROE looks too low
-
-- **Caveat code:** `hdfc_equity_unverified`, attached automatically to matching tool results
-  (`agents/tools/caveats.py`).
-- **Evidence:** stored `stockholders_equity` rises 2.4× from FY2023 to FY2024, while
-  net income rises 26%. ROE falls from 17.0% (FY2023) to about 9% (FY2024–FY2026).
-  HDFC Bank's ROE has historically been in the mid-teens.
-- **Two separate hypotheses, both unverified (test each against the annual report):**
-  1. **The equity figure isn't what we think.** yfinance's "Stockholders Equity" for
-     the merged group may include minority interests, or otherwise not match the
-     bank's reported net worth.
-  2. **Mid-year merger, year-end equity.** The July 2023 merger means FY2024 net
-     income includes the merged business for only about 9 months, while year-end
-     equity includes all of it. ROE on *average* equity (start + end ÷ 2) would be
-     the fairer measure for that year. Note this can only explain FY2024: FY2025 and
-     FY2026 are full post-merger years and are still about 9%, which points back to (1).
-- **Impact:** HDFC's `roe` and `pb_ratio` (P/B = P/E × ROE) may be understated.
-- **Next step:** compare stored equity and net income with the annual reports, and
-  compute average-equity ROE for FY2024. Don't adjust the formulas to make it look right.
-
 ### TCS P/E drops from 26.9 (FY2025) to 17.3 (FY2026)
 
 - **Caveat code:** `tcs_fy2026_price_unverified`, attached automatically to matching tool results
@@ -66,6 +46,76 @@ unexplained or unverified, so treat the affected values with care.
 
 ## Handled
 
+### HDFC Bank's figures are US GAAP, not Indian GAAP
+
+- **Caveat code:** `hdfc_us_gaap_statements`, from the statement-basis override for
+  HDFCBANK.NS (`data/universe.py`, `agents/tools/statement_basis.py`).
+- **Found by the eval set (2026-12-01):** the agent stated HDFC Bank's FY2026 equity as
+  ₹8,16,739.56 crore. The annual report gives ₹5,81,514.36 crore (consolidated Capital +
+  Reserves and surplus, HDFC Bank Integrated Report FY2026, Consolidated Balance Sheet,
+  p. 476, excluding ESOPs outstanding and minority interest).
+- **Cause:** Yahoo's statement figures for HDFC Bank are the **US GAAP** figures from
+  its SEC Form 20-F (HDFC Bank has US-listed ADRs), not the Indian GAAP figures in its
+  annual report. They match the 20-F's XBRL data exactly, to the paisa, for FY2023–FY2025:
+
+  | ₹ crore | FY2023 | FY2024 | FY2025 |
+  |---|---|---|---|
+  | Stockholders' equity | 2,91,220.07 | 6,94,732.74 | 7,67,689.14 |
+  | Minority interest | 563.72 | 93,885.54 | 94,599.96 |
+  | Net income | 49,544.69 | 62,265.66 | 67,350.83 |
+  | Long-term debt | | 6,64,877.20 | 5,86,616.32 |
+  | Short-term borrowings | | 1,31,373.71 | 1,30,601.31 |
+
+  Diluted EPS also matches, after the bonus adjustment (FY2025: ₹89.63 in the 20-F,
+  ₹44.82 on Yahoo). The FY2026 20-F wasn't in the SEC's XBRL data yet (checked
+  2026-12-01), so FY2026 couldn't be compared directly.
+- **Why it differs:** US GAAP treated the July 2023 merger with HDFC Ltd as an
+  acquisition: ₹1,62,951 crore of goodwill (20-F, from FY2024), and the new shares
+  booked at market value. That is the 2.4× jump in equity after the merger. Minority
+  interest is on its own line (₹99,330 crore on Yahoo for FY2026, against ₹22,385 crore
+  in the annual report), so the earlier guess that equity "may include minority
+  interests" was wrong.
+- **The quarterly rows mix the two bases:** June 2025 equity is ₹5,42,634 crore, which
+  looks like Indian GAAP; September 2025 is ₹7,90,362 crore and March 2026
+  ₹8,16,740 crore, which look like US GAAP. The jump looks like growth but is an
+  accounting change.
+- **Impact:** the figures aren't wrong on their own basis, but they aren't comparable
+  with the other banks' Indian GAAP figures or with HDFC Bank's own annual report.
+- **Handling:** the financial summary withholds every HDFC Bank statement figure (money
+  and EPS) and every ratio (ROE, ROCE, D/E, P/E, P/B), each with a reason, plus the
+  caveat. Prices and returns come from the market and are still shown. The stored data
+  is unchanged.
+- **Still open: the FY2026 debt gap.** Yahoo's FY2026 borrowings excluding leases are
+  ₹6,46,908.24 crore (long-term ₹5,11,943.40 + short-term ₹1,34,964.84); the annual
+  report's consolidated Borrowings are ₹5,88,484.55 crore, 9.9% lower. Probably the same
+  US GAAP basis (FY2025's debt matched the 20-F exactly), but not confirmed until the
+  FY2026 20-F data is available.
+- **Future fix:** Indian GAAP figures from exchange filings, under Planned improvements.
+- **The other four banks** (ICICI, SBI, Kotak, Axis) show no sign of this: ICICI and SBI
+  have a revaluation reserve line, which US GAAP doesn't allow, and none has a treasury
+  stock line. Their figures haven't yet been checked against their annual reports.
+
+### Bonus issues and splits restate EPS and prices
+
+- **Caveat code:** `corporate_action_adjusted`, attached to the financial summary when
+  a bonus issue or split falls on or after the start of the oldest returned period
+  (`agents/tools/financials.py`). Later ones count too, because they restate every
+  earlier figure.
+- **Evidence:** HDFC Bank's paid-up capital doubled from ₹765.22 crore (FY2025) to
+  ₹1,539.34 crore (FY2026) with the face value still ₹1, so it was a **1:1 bonus issue**,
+  not a split (a split leaves paid-up capital unchanged and cuts the face value). Yahoo
+  records it as a 2-for-1 split on 26 Aug 2025: it doesn't distinguish the two. Kotak
+  Mahindra Bank had a 5-for-1 split on 14 Jan 2026 (face value ₹5 to ₹1, paid-up
+  capital unchanged).
+- **How the figures behave:** Yahoo restates every earlier EPS, annual and quarterly,
+  to today's share count (HDFC Bank FY2025: ₹44.82, half the ₹89.63 first reported), and
+  back-adjusts prices the same way (about ₹980 before 26 Aug 2025, when the market
+  traded near ₹1,960). EPS and price are on the same basis, so P/E is unaffected.
+- **Handling:** ingestion stores each event's date and ratio (new shares per old share)
+  in `corporate_actions`, from the "Stock Splits" column of the price history it already
+  fetches. Nothing is recalculated from them; the caveat and the tool description say
+  that per-share figures are restated.
+
 ### EPS restated on inconsistent share bases (HDFC Bank FY2023, FY2024)
 
 - Basic and diluted EPS differ by about 2× in opposite directions in consecutive
@@ -94,7 +144,8 @@ unexplained or unverified, so treat the affected values with care.
 - **Handling:** ingestion stores `stocks.financial_currency`. `financial_data` keeps the
   amounts as reported, in that currency. `compute_ratios()` nulls P/E and P/B with
   ratio note `non_inr_reporting`; the financial summary withholds every money figure
-  and EPS with a reason, and keeps ROE, ROCE and D/E. An unknown currency is treated
+  and EPS with a reason, and keeps ROE, ROCE and D/E. The same statement-basis check
+  (`agents/tools/statement_basis.py`) handles HDFC Bank's US GAAP figures. An unknown currency is treated
   like a foreign one (the safe side, as with an unknown sector).
 - **Future fix:** currency conversion, under Planned improvements.
 
@@ -143,7 +194,8 @@ unexplained or unverified, so treat the affected values with care.
   within 10% of the most recent period's. This catches stale-basis EPS, but a real
   share issue (such as a merger) also fails it.
 - **Handling:** deliberate. An unknown P/E is better than one that's off by 2×.
-  The precise fix would be storing split and bonus history from `t.splits`.
+  Split and bonus history is now stored (`corporate_actions`, see above), but this
+  check doesn't use it yet.
 
 ### P/B is NULL in loss-making years
 
@@ -202,6 +254,15 @@ unexplained or unverified, so treat the affected values with care.
   balance-sheet amounts (debt, equity, assets, liabilities) at the **period-end** rate.
   Needs a source of historical USD/INR rates, stored per period.
 - Then P/E and P/B can use the converted EPS. Not worth it yet for one stock in 20.
+
+### Indian GAAP figures for HDFC Bank from exchange filings (Phase 9)
+
+- Today every HDFC Bank statement figure and ratio is withheld, because Yahoo has its
+  US GAAP figures (see above).
+- **Plan:** take HDFC Bank's Indian GAAP statements from its NSE/BSE results filings,
+  then remove its statement-basis override. The eval case `hdfc_equity_fact` keeps the
+  annual report's ₹5,81,514.36 crore as an inactive fact, to be switched back on then.
+- The same source would let the other banks' figures be checked against their filings.
 
 ### Incremental daily fetch plus weekly full refresh
 

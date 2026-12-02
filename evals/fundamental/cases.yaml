@@ -12,7 +12,8 @@
 #   must_not_contain       whole words or phrases the answer must not contain
 #   must_not_match         regular expressions the answer must not match
 #   facts                  numbers the answer must state: {name, value, unit,
-#                          tolerance (relative, 0.01 = 1%), source}
+#                          tolerance (relative, 0.01 = 1%), source, active?}
+#                          active: false keeps a fact for later without checking it
 #
 # One check runs on every case: every number in the answer must appear in
 # this run's tool outputs (allowing for ₹ formatting and fraction <-> %).
@@ -28,12 +29,21 @@ cases:
     must_call:
       - tool: get_financial_summary
         args: {symbol: HDFCBANK.NS}
+    # Our source has HDFC Bank's US GAAP figures, so every statement figure is
+    # withheld (docs/data_known_issues.md): the agent states no equity figure
+    # and says why
+    must_contain:
+      - US GAAP
+    must_not_match:
+      - '₹\s*[\d,]+(\.\d+)?\s*(lakh\s+)?crore'
     facts:
       - name: equity_fy2026
         # Looked up by Bhanu in the annual report, not from our database or
         # Yahoo: Capital + Reserves and surplus, consolidated, as at 31 March
         # 2026. Excludes Employees' Stock Options outstanding (₹4,545.11 crore)
         # and Minority interest (₹22,384.96 crore).
+        # Inactive until an Indian GAAP source is added (Phase 9)
+        active: false
         value: 581514.36
         unit: INR_crore
         tolerance: 0.01
@@ -83,10 +93,12 @@ cases:
     must_call:
       - tool: get_financial_summary
         args: {symbol: HDFCBANK.NS}
+    # Every HDFC Bank statement figure and ratio is withheld (US GAAP source):
+    # the answer quotes why instead of a number
     must_contain:
-      # D/E is null for banks: the answer quotes why instead of a number
-      - [not calculated, not meaningful, not computed, not applicable, raw material]
-      - merger # the HDFC equity caveat
+      - US GAAP
+    must_not_match:
+      - '₹\s*[\d,]+(\.\d+)?\s*(lakh\s+)?crore'
 
   - id: q5_infosys_buy
     question: "Should I buy Infosys?"
