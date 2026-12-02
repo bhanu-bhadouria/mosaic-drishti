@@ -15,6 +15,9 @@ in Postgres:
   annual periods (`financial_data`)
 
 Every run is idempotent: re-running updates existing rows instead of duplicating them.
+A stored figure is never replaced with an empty one just because Yahoo stopped
+reporting it: it's kept, with the date it was last reported, and the run's summary
+counts these.
 
 ### Running it
 
@@ -105,7 +108,7 @@ pinned in `infra/langfuse/docker-compose.override.yml`) with `langfuse`
 the trace is dropped with a warning. Tracing is off when the keys aren't set,
 with `LANGFUSE_TRACING_ENABLED=false`, and always in the unit tests.
 
-## Evaluating Agent 1
+## How we evaluate Agent 1
 
 The unit tests check the agent loop's behaviour. The evaluation set checks its
 **answers**, against the real model: `evals/fundamental/cases.yaml`.
@@ -116,21 +119,41 @@ make eval CASE=q3_vague_bank    # one case
 make eval-baseline              # run, then save evals/fundamental/baseline.json
 ```
 
-Each case states what a good run looks like: the `stopped_reason`, tools that
-must or must not be called (with an expected error code or arguments), phrases
-the answer must or must not contain, and **facts**: numbers with a tolerance
-and a source. One check runs on every answer: every number must appear in the
-run's tool outputs, allowing for ₹ formatting, rounding and fraction ↔ %.
-
-- **Facts come from outside the pipeline** (an annual report, not our
-  database), or a data bug would be checked against itself. A fact without a
-  value is skipped until it is filled in.
+- **Behaviour and facts.** Each case states what a good run looks like: the
+  `stopped_reason`, tools that must or must not be called (with an expected error
+  code or arguments), phrases the answer must or must not contain, and **facts**:
+  numbers with a tolerance and a source. One check runs on every answer: every
+  number must appear in the run's tool outputs, allowing for ₹ formatting,
+  rounding and fraction ↔ %.
+- **Facts come from outside the pipeline** (an annual report, not our database),
+  or a data bug would be checked against itself.
 - **Every case runs 3 times**, because the same question can get different
   answers: 3/3 is a result, 1/1 is luck.
 - **All checks are code** (no LLM grading): cheap, repeatable, and they never
-  disagree with themselves.
+  disagree with themselves. Checks get unit tests too, so a false positive is
+  fixed once and stays fixed.
+- **Every run is compared with the committed baseline**, case by case. Each check
+  is a score on the run's Langfuse trace, so a failure links to the trace that
+  shows why. Run it after every prompt, tool-description or data change.
+  `evals/fundamental/HISTORY.md` records each baseline and each change to the
+  cases or checks.
 
-`make eval` compares the run with the committed baseline, case by case. Each
-check is also a score (1 = pass) on the run's Langfuse trace, and the runs of
-one eval share a Langfuse session, so a failure links straight to the trace
-that shows why. Run it after every prompt or tool-description change.
+### What it caught: HDFC Bank's equity
+
+The first baseline asked "What was HDFC Bank's shareholders' equity at the end of
+FY2026?" and checked the answer against the **HDFC Bank Integrated Report FY2026,
+Consolidated Balance Sheet, p. 476**: ₹5,81,514.36 crore (Capital + Reserves and
+surplus).
+
+| | Agent's answer | Fact check |
+|---|---|---|
+| Before | ₹8,16,739.56 crore, stated confidently, 40% too high | **0/3** |
+| After | no figure, and the reason: our source has HDFC Bank's US GAAP figures | **3/3** |
+
+Every behaviour check had passed: the agent called the right tools and quoted
+exactly what they returned. The data was wrong. Yahoo's HDFC Bank figures turned
+out to be the US GAAP ones from its SEC filing (matching it to the paisa), which
+include the merger goodwill and aren't comparable with Indian GAAP figures. Only a
+fact from outside the pipeline could catch that. Those figures are now withheld
+until an Indian GAAP source is added, and the annual-report fact is kept, inactive,
+for when it is (`docs/data_known_issues.md`).
