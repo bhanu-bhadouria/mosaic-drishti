@@ -66,6 +66,9 @@ class Settings:
     INGEST_MAX_RETRIES: int = 3          # Retries after a Yahoo rate limit before stopping the run
     INGEST_RETRY_BASE_DELAY: float = 2.0  # Seconds before the first retry; doubles each time (2, 4, 8)
     INGEST_TICKER_PAUSE: float = 1.0     # Seconds between tickers, to avoid hitting the rate limit
+    # A field nulled or changed for more than this share of the universe in one
+    # run isn't written (data/ingestion/safeguards.py)
+    INGEST_MASS_CHANGE_THRESHOLD: float = float(os.getenv("INGEST_MASS_CHANGE_THRESHOLD", "0.25"))
 
     # ── Agent Behaviour ───────────────────────────────────────────────────────
     AGENT_MAX_RETRIES: int = 3        # Retry failed LLM calls up to 3 times

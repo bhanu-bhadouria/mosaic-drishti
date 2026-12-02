@@ -33,6 +33,20 @@ unexplained or unverified, so treat the affected values with care.
   reported before a split or bonus issue in `corporate_actions` is nulled with the note
   `dropped_after_corporate_action`, since it's on the old share count and won't be
   restated.
+- **Also since then:** `make ingest` snapshots the database first (`make restore`), and
+  a mass-change safeguard stops any field that would be nulled or changed for more
+  than 25% of the universe in one run. Postmortem:
+  `docs/incidents/2026-12-02-eps-loss.md`.
+- **Investigated (2026-12-02):** Yahoo's raw income statement for the NSE stocks has no
+  EPS under any name: no "Basic EPS", "Diluted EPS" or any per-share or average-share
+  line, annual or quarterly. Asking Yahoo's fundamentals-timeseries API directly for
+  `annualBasicEPS`, `annualDilutedEPS` and `annualBasicAverageShares` for TCS.NS
+  returns those series with no data points, while `annualNetIncome` has 4; for AAPL
+  all four have 4. It isn't India-only: SAP.DE, 7203.T and SHEL.L also have no EPS
+  rows, while the US-listed ADRs of HDFC Bank, ICICI Bank and Infosys (HDB, IBN,
+  INFY) still do. No matching yfinance GitHub issue was found (searched for EPS,
+  "Basic EPS", "Diluted EPS" and recent issues since 2026-11-18). yfinance can't fix
+  this: the data isn't in Yahoo's response.
 - **Next step:** re-check after the next ingest. If EPS comes back, the stored values
   fill in again; if not, decide whether to derive EPS another way.
 

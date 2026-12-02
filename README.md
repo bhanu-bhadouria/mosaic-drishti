@@ -17,7 +17,10 @@ in Postgres:
 Every run is idempotent: re-running updates existing rows instead of duplicating them.
 A stored figure is never replaced with an empty one just because Yahoo stopped
 reporting it: it's kept, with the date it was last reported, and the run's summary
-counts these.
+counts these. Every ticker is fetched before any is written, and if one field would
+be emptied or changed for more than 25% of the universe at once
+(`INGEST_MASS_CHANGE_THRESHOLD`), that field isn't written in that run; the summary
+lists it and the run exits 1.
 
 ### Running it
 

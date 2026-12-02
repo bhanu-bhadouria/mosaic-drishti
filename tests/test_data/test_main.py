@@ -46,3 +46,12 @@ def test_no_symbols_means_the_whole_universe(run):
 def test_symbols_are_passed_through(run):
     _, ingest = run(["ok", "ok"], argv=["TCS.NS", "INFY.NS"])
     ingest.assert_called_once_with(["TCS.NS", "INFY.NS"])
+
+
+def test_exit_code_is_1_when_the_safeguard_stopped_a_field():
+    results = [TickerResult("TCS.NS", "ok", frozen_fields=["eps"])]
+    with (
+        mock.patch.object(cli, "setup_logging"),
+        mock.patch.object(cli, "ingest_all", return_value=results),
+    ):
+        assert cli.main([]) == 1

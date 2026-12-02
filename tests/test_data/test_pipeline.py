@@ -44,8 +44,36 @@ def test_retry_never_retries_other_errors(sleeps):
     assert fn.call_count == 1
 
 
-def test_ingest_all_records_ingestion_errors_and_moves_on(sleeps):
-    outcomes = {
+@pytest.fixture
+def phases():
+    """Mock the three phases. Set .outcomes {symbol: TickerResult | Exception}
+    and .stopped (what the safeguard finds); .writes records (symbol, frozen)."""
+    state = mock.Mock(outcomes={}, stopped={}, writes=[])
+
+    def fetch(symbol):
+        outcome = state.outcomes.get(symbol, TickerResult(symbol, "ok"))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return mock.Mock(symbol=symbol)
+
+    def write(fetched, frozen=frozenset()):
+        state.writes.append((fetched.symbol, frozen))
+        result = state.outcomes.get(fetched.symbol, TickerResult(fetched.symbol, "ok"))
+        result.frozen_fields = sorted(frozen)
+        return result
+
+    with (
+        mock.patch.object(pipeline, "fetch_ticker", side_effect=fetch),
+        mock.patch.object(pipeline, "write_ticker", side_effect=write),
+        mock.patch.object(
+            pipeline, "find_mass_changes", side_effect=lambda f: state.stopped
+        ),
+    ):
+        yield state
+
+
+def test_ingest_all_records_ingestion_errors_and_moves_on(sleeps, phases):
+    phases.outcomes = {
         "TCS.NS": TickerResult("TCS.NS", "ok", prices_written=10),
         "INFY.NS": TickerResult(
             "INFY.NS", "partial", financials_error="NoDataError: x"
@@ -53,20 +81,13 @@ def test_ingest_all_records_ingestion_errors_and_moves_on(sleeps):
         "FAKE.NS": UnknownTickerError("FAKE.NS"),
         "WIPRO.NS": NoDataError("WIPRO.NS"),
     }
-
-    def fake_ingest(symbol):
-        outcome = outcomes[symbol]
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    with mock.patch.object(pipeline, "ingest_ticker", side_effect=fake_ingest):
-        results = pipeline.ingest_all(list(outcomes))
+    results = pipeline.ingest_all(list(phases.outcomes))
 
     assert [r.status for r in results] == ["ok", "partial", "failed", "failed"]
     assert (
         results[2].error == "UnknownTickerError: FAKE.NS: not in the research universe"
     )
+    assert [w[0] for w in phases.writes] == ["TCS.NS", "INFY.NS"]
     assert sleeps == [1.0, 1.0, 1.0]  # a pause between tickers, not before the first
 
 
@@ -74,30 +95,41 @@ def test_ingest_all_records_ingestion_errors_and_moves_on(sleeps):
     "systemic",
     [TypeError("a bug"), RuntimeError("columns changed"), YFRateLimitError()],
 )
-def test_ingest_all_stops_on_anything_else(sleeps, systemic):
-    with mock.patch.object(pipeline, "ingest_ticker", side_effect=systemic) as ingest:
-        with pytest.raises(type(systemic)):
-            pipeline.ingest_all(["TCS.NS", "INFY.NS"])
-    assert ingest.call_count == 1  # the second ticker never runs
+def test_ingest_all_stops_on_anything_else(sleeps, phases, systemic):
+    phases.outcomes = {"TCS.NS": systemic}
+    with pytest.raises(type(systemic)):
+        pipeline.ingest_all(["TCS.NS", "INFY.NS"])
+    assert phases.writes == []  # every fetch comes first, so nothing was written
 
 
-def test_ingest_all_defaults_to_the_whole_universe(sleeps):
-    with mock.patch.object(
-        pipeline, "ingest_ticker", side_effect=lambda s: TickerResult(s, "ok")
-    ):
-        results = pipeline.ingest_all()
-    assert len(results) == 20
+def test_ingest_all_defaults_to_the_whole_universe(sleeps, phases):
+    assert len(pipeline.ingest_all()) == 20
 
 
-def test_the_summary_counts_kept_and_dropped_values(sleeps, caplog):
-    results = {
+def test_the_summary_counts_kept_and_dropped_values(sleeps, phases, caplog):
+    phases.outcomes = {
         "TCS.NS": TickerResult("TCS.NS", "ok", values_kept=8),
         "INFY.NS": TickerResult("INFY.NS", "ok", values_kept=2, values_dropped=1),
     }
-    with (
-        mock.patch.object(pipeline, "ingest_ticker", side_effect=results.get),
-        caplog.at_level(logging.WARNING, logger="data.ingestion.pipeline"),
-    ):
+    with caplog.at_level(logging.WARNING, logger="data.ingestion.pipeline"):
         pipeline.ingest_all(["TCS.NS", "INFY.NS"])
     assert "10 stored values no longer reported by the source were kept" in caplog.text
     assert "1 per-share values were nulled after a split or bonus issue" in caplog.text
+
+
+def test_a_mass_change_freezes_the_field_for_affected_stocks_only(
+    sleeps, phases, caplog
+):
+    phases.stopped = {"eps": ["INFY.NS", "TCS.NS"]}
+    with caplog.at_level(logging.ERROR, logger="data.ingestion.pipeline"):
+        results = pipeline.ingest_all(["TCS.NS", "INFY.NS", "WIPRO.NS"])
+    assert phases.writes == [
+        ("TCS.NS", frozenset({"eps"})),
+        ("INFY.NS", frozenset({"eps"})),
+        ("WIPRO.NS", frozenset()),
+    ]
+    assert [r.frozen_fields for r in results] == [["eps"], ["eps"], []]
+    assert (
+        "Mass change: eps would be nulled or changed for 2 of 20 stocks" in caplog.text
+    )
+    assert "Not written (mass change): eps for INFY.NS, TCS.NS" in caplog.text

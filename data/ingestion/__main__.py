@@ -4,8 +4,9 @@ Run ingestion from the command line:
     python -m data.ingestion                  # the whole universe
     python -m data.ingestion TCS.NS INFY.NS   # just these symbols
 
-Exits 1 if any ticker failed and 0 otherwise, including when some are partial
-(those still log a warning), so a scheduler can tell when a run needs attention.
+Exits 1 if any ticker failed or the mass-change safeguard stopped a field, and
+0 otherwise, including when some are partial (those still log a warning), so a
+scheduler can tell when a run needs attention.
 Kept out of __init__.py so importing the package never triggers a run.
 """
 
@@ -28,7 +29,9 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_logging()
     results = ingest_all(args.symbols or None)
-    return 1 if any(r.status == "failed" for r in results) else 0
+    # A field stopped by the mass-change safeguard needs attention too
+    needs_attention = any(r.status == "failed" or r.frozen_fields for r in results)
+    return 1 if needs_attention else 0
 
 
 if __name__ == "__main__":

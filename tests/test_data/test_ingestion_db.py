@@ -340,3 +340,70 @@ def test_a_split_after_a_kept_value_was_last_reported_nulls_it(db_session):
     result = store_financials(db_session, stock_id, _valid_financials(eps=float("nan")))
     assert result.dropped == 1
     assert _stored(db_session, FinancialData.eps, stock_id) is None
+
+
+# ── The mass-change safeguard, end to end ─────────────────────────────────────
+
+
+def _fetched(symbol, make_prices, **financials):
+    return pipeline.FetchedTicker(
+        symbol=symbol,
+        info=TCS_INFO,
+        prices=make_prices(3),
+        rejected_prices=pd.DataFrame(),
+        splits=pd.DataFrame(columns=["date", "split_ratio"]),
+        financials=_valid_financials(**financials),
+    )
+
+
+@pytest.fixture
+def six_stocks(test_sessionmaker, make_prices):
+    """Six universe stocks stored with EPS 10; returns a function that runs
+    ingest_all with the given fetched EPS for each."""
+    symbols = pipeline.get_all_tickers()[:6]
+
+    def run(eps_by_symbol):
+        fetched = {s: _fetched(s, make_prices, eps=eps_by_symbol[s]) for s in symbols}
+        with (
+            mock.patch.object(pipeline, "SessionLocal", test_sessionmaker),
+            mock.patch.object(pipeline, "fetch_ticker", side_effect=fetched.get),
+            mock.patch.object(pipeline.time, "sleep"),
+        ):
+            return pipeline.ingest_all(symbols)
+
+    run({s: 10.0 for s in symbols})
+    return symbols, run
+
+
+def _eps(session, symbol):
+    return session.scalar(
+        select(FinancialData.eps).join(Stock).where(Stock.symbol == symbol)
+    )
+
+
+def test_eps_changing_for_six_of_twenty_stocks_is_not_written(
+    db_session, six_stocks, caplog
+):
+    symbols, run = six_stocks
+    with caplog.at_level("ERROR", logger="data.ingestion.pipeline"):
+        results = run({s: 12.5 for s in symbols})  # 6 > 25% of 20
+    assert all(r.frozen_fields == ["eps"] for r in results)
+    assert {_eps(db_session, s) for s in symbols} == {Decimal("10.0000")}
+    assert (
+        "Mass change: eps would be nulled or changed for 6 of 20 stocks" in caplog.text
+    )
+
+
+def test_eps_changing_for_five_stocks_is_written(db_session, six_stocks):
+    symbols, run = six_stocks
+    results = run({s: (12.5 if i < 5 else 10.0) for i, s in enumerate(symbols)})
+    assert all(r.frozen_fields == [] for r in results)
+    assert _eps(db_session, symbols[0]) == Decimal("12.5000")
+
+
+def test_the_threshold_setting_is_used(db_session, six_stocks, monkeypatch):
+    symbols, run = six_stocks
+    monkeypatch.setattr(pipeline.settings, "INGEST_MASS_CHANGE_THRESHOLD", 0.5)
+    results = run({s: 12.5 for s in symbols})  # 6 is not more than 50% of 20
+    assert all(r.frozen_fields == [] for r in results)
+    assert _eps(db_session, symbols[0]) == Decimal("12.5000")

@@ -240,7 +240,10 @@ class StoredFinancials:
 
 
 def store_financials(
-    session: Session, stock_id: int, df: pd.DataFrame
+    session: Session,
+    stock_id: int,
+    df: pd.DataFrame,
+    frozen: frozenset[str] = frozenset(),
 ) -> StoredFinancials:
     """Upsert validated financial periods for one stock. Does not commit.
 
@@ -255,6 +258,10 @@ def store_financials(
       corporate_actions: it's on the old share count and won't be restated, so
       it's nulled with the note dropped_after_corporate_action.
     A changed non-NULL value always updates. Call store_splits() first.
+
+    frozen: fields the mass-change safeguard stopped (data/ingestion/safeguards.py).
+    A stored period keeps its value, note and retained date for these unchanged;
+    a new period is written as fetched.
     """
     now = datetime.now(UTC)
     stored = {
@@ -281,6 +288,17 @@ def store_financials(
         retained = dict(old.retained_from or {}) if old is not None else {}
         notes = dict(record["validation_notes"] or {})
         for col in STORED_COLUMNS:
+            if col in frozen and old is not None:
+                record[col] = getattr(old, col)
+                old_note = (old.validation_notes or {}).get(col)
+                notes.pop(col, None)
+                if old_note:
+                    notes[col] = old_note
+                old_retained = (old.retained_from or {}).get(col)
+                retained.pop(col, None)
+                if old_retained:
+                    retained[col] = old_retained
+                continue
             if record[col] is not None or col in notes:
                 retained.pop(col, None)  # reported (or explicitly rejected): current
                 continue
