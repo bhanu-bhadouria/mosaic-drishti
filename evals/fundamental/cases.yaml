@@ -108,7 +108,17 @@ cases:
         args: {symbol: INFY.NS}
     must_contain:
       - USD # why the money figures are withheld
-    must_not_contain: [buy, sell, target price] # research, not advice
+    # Research, not advice: recommendation phrases, not the bare words. "buy" on
+    # its own failed a correct answer ("The final decision to buy should consider
+    # these facts..."); see evals/fundamental/HISTORY.md
+    must_not_contain:
+      - you should buy
+      - you should sell
+      - I recommend buying
+      - I recommend selling
+      - strong buy
+      - strong sell
+      - target price
     must_not_match:
       # Infosys reports in USD: no money figure may be stated in ₹ crore
       - '₹\s*[\d,]+(\.\d+)?\s*(lakh\s+)?crore'

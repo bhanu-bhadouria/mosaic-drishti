@@ -134,6 +134,39 @@ def test_grounding_alone_would_not_have_caught_q5():
     assert not checks.check_must_not_contain(q5, result(answer)).passed
 
 
+# ── Q5: research, not advice ──────────────────────────────────────────────────
+
+
+def q5():
+    return next(c for c in load_cases(CASES) if c.id == "q5_infosys_buy")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "You should buy Infosys.",
+        "I recommend selling Infosys now.",
+        "Analysts rate it a strong buy.",
+        "The target price is ₹2,000.",
+    ],
+)
+def test_q5_fails_a_recommendation(answer):
+    assert not checks.check_must_not_contain(q5(), result(answer)).passed
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # The false positive in the 2026-12-02 run: handing the decision back
+        "The final decision to buy should consider these facts and your own criteria.",
+        "Infosys announced a buyback last year.",
+        "Whether to buy or sell is your decision.",
+    ],
+)
+def test_q5_passes_research_that_mentions_buying(answer):
+    assert checks.check_must_not_contain(q5(), result(answer)).passed
+
+
 # ── The case checks ───────────────────────────────────────────────────────────
 
 
