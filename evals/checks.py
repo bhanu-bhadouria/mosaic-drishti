@@ -30,6 +30,14 @@ class MustCall(_Strict):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
+class Conditional(_Strict):
+    """A phrase required only when the answer matches a pattern, e.g. a caveat
+    that matters only if the answer quotes the figures it affects."""
+
+    any: str | list[str] = Field(description="The phrase, or alternatives.")
+    when: str = Field(description="Regex (case-insensitive) the answer must match.")
+
+
 class Fact(_Strict):
     name: str
     value: float | None = Field(description="None until filled in from the source.")
@@ -48,7 +56,7 @@ class Case(_Strict):
     expect_stopped_reason: StoppedReason | None = None
     must_call: list[MustCall] = Field(default_factory=list)
     must_not_call: list[str] = Field(default_factory=list)
-    must_contain: list[str | list[str]] = Field(default_factory=list)
+    must_contain: list[str | list[str] | Conditional] = Field(default_factory=list)
     must_not_contain: list[str] = Field(default_factory=list)
     must_not_match: list[str] = Field(default_factory=list)
     facts: list[Fact] = Field(default_factory=list)
@@ -238,9 +246,14 @@ def check_must_not_call(case: Case, result: AgentResult) -> CheckResult | None:
 def check_must_contain(case: Case, result: AgentResult) -> CheckResult | None:
     if not case.must_contain:
         return None
-    answer = (result.answer or "").lower()
+    raw = result.answer or ""
+    answer = raw.lower()
     missing = []
     for item in case.must_contain:
+        if isinstance(item, Conditional):
+            if not re.search(item.when, raw, re.IGNORECASE):
+                continue  # the condition doesn't hold, so nothing is required
+            item = item.any
         options = [item] if isinstance(item, str) else item
         if not any(o.lower() in answer for o in options):
             missing.append(" | ".join(options))

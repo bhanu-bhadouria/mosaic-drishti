@@ -8,7 +8,9 @@
 #                          args:  arguments that must match (others may differ)
 #   must_not_call          tool names that must not be called
 #   must_contain           phrases the answer must contain (case-insensitive);
-#                          a list inside the list means "any one of these"
+#                          a list inside the list means "any one of these";
+#                          {any, when} requires it only if the answer matches
+#                          the regex `when`
 #   must_not_contain       whole words or phrases the answer must not contain
 #   must_not_match         regular expressions the answer must not match
 #   facts                  numbers the answer must state: {name, value, unit,
@@ -59,7 +61,10 @@ cases:
     must_contain:
       - [net income, net profit, profit]
       - [ROE, return on equity]
-      - lease # the TCS lease caveat affects the debt figures it quotes
+      # The lease caveat matters only if the answer states a debt figure: a
+      # sentence with "debt" or "D/E" and a number (HISTORY.md, 2026-12-02)
+      - any: lease
+        when: '(\bdebt\b|D/E)[^.\n]*\d|\d[^.\n]*(\bdebt\b|D/E)'
 
   - id: q2_hul_total_return
     question: "What's HUL's 1-year total return?"

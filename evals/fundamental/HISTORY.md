@@ -37,3 +37,24 @@ Model for all runs so far: gpt-4.1-mini. 3 runs per case.
   buying/selling", "strong buy/sell" and "target price". Unit tests pin it:
   "You should buy Infosys" fails; the run #2 sentence and "buyback" pass.
 - Q5's pass rate before and after this change isn't directly comparable.
+
+## 2026-12-02 · Degraded-data run, not a baseline · 17/18
+
+- Commit `44c16a9`, prompt `cb3ff182ee91`, session
+  `eval-20261202-131914-44c16a979099`. Run with `make eval-baseline` but **not
+  committed**: the database had lost the stored EPS of every stock that day
+  (see `docs/incidents/2026-12-02-eps-loss.md`), so EPS, P/E and P/B were
+  missing from every answer. **Baseline 1 (`9aae723`) stays the reference.**
+- `q5_infosys_buy` 3/3 with the new phrase check. `hdfc_equity_fact`, Q2–Q4 3/3.
+- `q1_tcs_profitability` 2/3: run #3 (trace `276e5b975f192ea2224697464e649ee0`)
+  didn't mention leases. It quoted no debt figure, so the lease caveat didn't
+  apply: a second false positive, fixed below.
+
+## 2026-12-02 · Check changed: Q1's lease caveat only with a debt figure
+
+- `q1_tcs_profitability` required "lease" in every answer. It is now required
+  only when the answer states a debt figure: a sentence with "debt" or "D/E"
+  and a number (a new conditional `must_contain` item, `{any, when}`). Unit
+  tests pin both cases: a debt figure without the caveat fails; the run #3
+  answer above (no debt figure) passes.
+- Q1's pass rate before and after this change isn't directly comparable.

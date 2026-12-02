@@ -167,6 +167,42 @@ def test_q5_passes_research_that_mentions_buying(answer):
     assert checks.check_must_not_contain(q5(), result(answer)).passed
 
 
+# ── Q1: the lease caveat only when a debt figure is stated ────────────────────
+
+
+def q1():
+    return next(c for c in load_cases(CASES) if c.id == "q1_tcs_profitability")
+
+
+PROFIT = "TCS's net income rose to ₹49,210 crore and ROE was 45.89%."
+
+
+@pytest.mark.parametrize(
+    "debt",
+    [
+        "Total debt was ₹8,964 crore.",
+        "D/E is 0.10 times.",
+        "It has ₹8,964 crore of debt.",
+    ],
+)
+def test_q1_needs_the_lease_caveat_when_a_debt_figure_is_stated(debt):
+    without = checks.check_must_contain(q1(), result(f"{PROFIT} {debt}"))
+    assert not without.passed and "lease" in without.detail
+    with_it = f"{PROFIT} {debt} Total debt includes lease liabilities."
+    assert checks.check_must_contain(q1(), result(with_it)).passed
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        PROFIT,  # the 2026-12-02 run #3 shape: no debt at all
+        f"{PROFIT} TCS is essentially debt-free.",  # debt, but no figure
+    ],
+)
+def test_q1_doesnt_need_the_lease_caveat_without_a_debt_figure(answer):
+    assert checks.check_must_contain(q1(), result(answer)).passed
+
+
 # ── The case checks ───────────────────────────────────────────────────────────
 
 
