@@ -2,6 +2,8 @@
 # This is our research universe — the stocks Mosaic Drishti will track
 # Add or remove symbols here to expand/shrink the universe
 
+from dataclasses import dataclass
+
 from data.ingestion.exceptions import UnknownTickerError
 
 NIFTY_50 = {
@@ -44,6 +46,23 @@ ALIASES = {
 # covered: "Tata" could mean Tata Motors or Tata Steel, not just TCS.
 # Not "reliance": Reliance Industries is what people mean by it.
 BUSINESS_GROUPS = {"tata", "bajaj", "adani", "birla", "mahindra"}
+
+
+@dataclass(frozen=True)
+class StatementBasisOverride:
+    """A company whose source statements can't be shown as ₹ Ind AS figures, for a
+    reason the data itself doesn't reveal (a non-INR currency is detected from the
+    data instead). Every statement figure and ratio is withheld for it; prices,
+    which come from the market, are not. Used by agents/tools/statement_basis.py,
+    which holds the text the user sees for each code.
+    """
+
+    code: str  # also the caveat code, e.g. "us_gaap_statements"
+    reason: str  # why, for whoever maintains this list
+    known_issue: str  # its entry in docs/data_known_issues.md
+
+
+STATEMENT_BASIS_OVERRIDES: dict[str, StatementBasisOverride] = {}
 
 
 def get_all_tickers() -> list[str]:

@@ -19,9 +19,10 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agents.tools.caveats import SECTOR_UNKNOWN, caveats_for, non_inr_reporting
+from agents.tools.caveats import SECTOR_UNKNOWN, caveats_for
 from agents.tools.fiscal import fiscal_label
-from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT, not_in_rupees
+from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT
+from agents.tools.statement_basis import SHOW_ALL, StatementBasis, statement_basis
 from agents.tools.schemas import (
     Metric,
     StrictModel,
@@ -122,16 +123,16 @@ def _metric(
     return Metric(unit=unit, reason=reason)
 
 
-def _period(row: FinancialData, withheld: str | None = None) -> QuarterlyPeriod:
-    """One period. withheld: if set, every raw figure (all money or EPS) is replaced
-    by this reason, because the statements aren't in rupees."""
+def _period(row: FinancialData, basis: StatementBasis = SHOW_ALL) -> QuarterlyPeriod:
+    """One period. If the statement basis withholds figures, each is replaced by
+    its reason (see agents/tools/statement_basis.py)."""
     validation = row.validation_notes or {}
     fields = {
         "period_label": fiscal_label(row.period_type, row.period_date),
         "period_end": row.period_date,
         **{
-            field: Metric(unit=unit, reason=withheld)
-            if withheld
+            field: Metric(unit=unit, reason=basis.reason)
+            if basis.reason
             else _metric(
                 getattr(row, col), unit, convert, validation.get(col), NOT_REPORTED
             )
@@ -156,7 +157,9 @@ def _period(row: FinancialData, withheld: str | None = None) -> QuarterlyPeriod:
     return AnnualPeriod(
         **fields,
         **{
-            col: _metric(
+            col: Metric(unit=unit, reason=basis.reason)
+            if basis.withhold_ratios
+            else _metric(
                 getattr(row, col), unit, float, ratio_notes.get(col), NOT_RECORDED
             )
             for col, unit in _RATIOS.items()
@@ -208,11 +211,10 @@ def _financial_summary(
         )
 
     caveats = [SECTOR_UNKNOWN] if stock.sector is None else []
-    # Stored amounts are in the reporting currency; only INR can be shown as ₹
-    withheld = None
-    if stock.financial_currency != "INR":
-        withheld = not_in_rupees(stock.financial_currency)
-        caveats.append(non_inr_reporting(stock.financial_currency))
+    # One check for currency and accounting basis: what can't be shown as is
+    basis = statement_basis(stock.symbol, stock.financial_currency)
+    if basis.caveat:
+        caveats.append(basis.caveat)
     caveats += caveats_for(
         stock.symbol,
         stock.sector,
@@ -229,7 +231,7 @@ def _financial_summary(
         periods_requested=periods,
         periods_available=len(rows),
         note=QUARTERLY_NOTE if period_type == "quarterly" else None,
-        periods=[_period(row, withheld) for row in rows],
+        periods=[_period(row, basis) for row in rows],
     )
 
 
