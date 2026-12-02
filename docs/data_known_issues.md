@@ -12,6 +12,30 @@ unexplained or unverified, so treat the affected values with care.
 
 ## Open
 
+### Yahoo stopped returning EPS, and a re-ingest erased the stored EPS
+
+- **Observed (2026-12-02, yfinance 1.3.0, no change in our code):** Kotak Mahindra
+  Bank's income statement had no "Basic EPS" or "Diluted EPS" rows for any year; net
+  income was still there. On 2026-12-01 we had stored its FY2026 diluted EPS as ₹19.39.
+  Checking further the same day: TCS and Reliance had no EPS rows either, annual or
+  quarterly, and after that day's re-ingest the stored EPS was empty for every annual
+  period of all 20 stocks (a few quarterly periods for ICICI Bank, Infosys and Wipro
+  still had one).
+- **Cause:** not known. Not assumed to be permanent, or to be a yfinance change.
+- **Impact:** that re-ingest replaced the stored EPS with NULL, so EPS shows as "not
+  reported by the data source", and P/E and P/B as missing inputs, for every stock.
+  The earlier values can't be recovered from our database.
+- **Handling since then:** `store_financials()` never replaces a stored number with NULL
+  because the source stopped reporting it. It keeps the value, records the date the
+  source last reported it in `financial_data.retained_from`, logs a warning, and the
+  ingest summary counts these. A changed non-NULL value still updates, and a validation
+  NULL (an impossible value) still overwrites. Exception: a per-share value (EPS) last
+  reported before a split or bonus issue in `corporate_actions` is nulled with the note
+  `dropped_after_corporate_action`, since it's on the old share count and won't be
+  restated.
+- **Next step:** re-check after the next ingest. If EPS comes back, the stored values
+  fill in again; if not, decide whether to derive EPS another way.
+
 ### TCS P/E drops from 26.9 (FY2025) to 17.3 (FY2026)
 
 - **Caveat code:** `tcs_fy2026_price_unverified`, attached automatically to matching tool results

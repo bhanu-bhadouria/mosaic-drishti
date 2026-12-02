@@ -18,6 +18,7 @@ from data.ingestion.financials_ingestion import store_financials
 from data.ingestion.price_ingestion import store_prices
 from data.ingestion.ratios import update_ratios
 from data.ingestion.stocks import upsert_stock
+from data.ingestion.corporate_actions import store_splits
 from data.schemas.models import FinancialData, PriceHistory, Stock
 
 pytestmark = pytest.mark.integration
@@ -129,12 +130,13 @@ def test_update_ratios_reads_the_stored_currency(db_session):
     assert row.roe is not None and row.debt_to_equity is not None
 
 
-def test_store_financials_none_overwrites_stored_eps(db_session):
+def test_a_validation_null_overwrites_stored_eps(db_session):
     stock_id = upsert_stock(db_session, "TCS.NS", TCS_INFO)
     store_financials(db_session, stock_id, _valid_financials(eps=44.16))
-    store_financials(
-        db_session, stock_id, _valid_financials(eps=float("nan"))
-    )  # proven wrong
+    proven_wrong = _valid_financials(
+        eps=float("nan"), validation_notes={"eps": "eps_mismatch"}
+    )
+    store_financials(db_session, stock_id, proven_wrong)
 
     assert _stored(db_session, FinancialData.eps, stock_id) is None
     rows = (
@@ -168,7 +170,11 @@ def test_update_ratios_writes_none_over_a_stale_pe(db_session):
     update_ratios(db_session, stock_id)
     assert _stored(db_session, FinancialData.pe_ratio, stock_id) == Decimal("20.0000")
 
-    store_financials(db_session, stock_id, _valid_financials(eps=float("nan")))
+    # A validation NULL (the source reported an impossible EPS) still overwrites
+    rejected = _valid_financials(
+        eps=float("nan"), validation_notes={"eps": "eps_mismatch"}
+    )
+    store_financials(db_session, stock_id, rejected)
     assert update_ratios(db_session, stock_id) == 1
 
     assert _stored(db_session, FinancialData.pe_ratio, stock_id) is None
@@ -238,3 +244,99 @@ def test_ratio_notes_are_written_and_cleared(db_session):
     store_financials(db_session, stock_id, _valid_financials())  # EPS back
     update_ratios(db_session, stock_id)
     assert _stored(db_session, FinancialData.ratio_notes, stock_id) is None
+
+
+# ── A stored number is never replaced by NULL just because the source dropped it ─
+
+
+def _set_fetched_at(session, stock_id, when: date):
+    session.execute(
+        FinancialData.__table__.update()
+        .where(FinancialData.stock_id == stock_id)
+        .values(fetched_at=pd.Timestamp(when, tz="UTC").to_pydatetime())
+    )
+
+
+def _split(session, stock_id, when: date, ratio=2.0):
+    store_splits(
+        session, stock_id, pd.DataFrame({"date": [when], "split_ratio": [ratio]})
+    )
+
+
+def test_a_value_the_source_stops_reporting_is_kept_with_a_warning(db_session, caplog):
+    stock_id = upsert_stock(db_session, "TCS.NS", TCS_INFO)
+    store_financials(db_session, stock_id, _valid_financials())
+    _set_fetched_at(db_session, stock_id, date(2026, 11, 1))
+
+    with caplog.at_level("WARNING", logger="data.ingestion.financials_ingestion"):
+        result = store_financials(
+            db_session, stock_id, _valid_financials(eps=float("nan"))
+        )
+    assert (result.written, result.kept, result.dropped) == (1, 1, 0)
+    assert _stored(db_session, FinancialData.eps, stock_id) == Decimal("10.0000")
+    assert _stored(db_session, FinancialData.retained_from, stock_id) == {
+        "eps": "2026-11-01"
+    }
+    assert _stored(db_session, FinancialData.validation_notes, stock_id) is None
+    assert "eps no longer reported by the source; keeping" in caplog.text
+
+    # Kept again on the next run, still dated when the source last reported it
+    store_financials(db_session, stock_id, _valid_financials(eps=float("nan")))
+    assert _stored(db_session, FinancialData.retained_from, stock_id) == {
+        "eps": "2026-11-01"
+    }
+
+
+def test_a_changed_value_updates_and_a_reported_value_clears_retained(db_session):
+    stock_id = upsert_stock(db_session, "TCS.NS", TCS_INFO)
+    store_financials(db_session, stock_id, _valid_financials())
+    store_financials(db_session, stock_id, _valid_financials(eps=float("nan")))
+    result = store_financials(db_session, stock_id, _valid_financials(eps=12.5))
+    assert (result.kept, result.dropped) == (0, 0)
+    assert _stored(db_session, FinancialData.eps, stock_id) == Decimal("12.5000")
+    assert _stored(db_session, FinancialData.retained_from, stock_id) is None
+
+
+def test_a_per_share_value_from_before_a_split_is_nulled_not_kept(db_session):
+    stock_id = upsert_stock(db_session, "TCS.NS", TCS_INFO)
+    store_financials(db_session, stock_id, _valid_financials())
+    _set_fetched_at(db_session, stock_id, date(2025, 8, 1))
+    _split(db_session, stock_id, date(2025, 8, 26))  # after EPS was last fetched
+
+    result = store_financials(
+        db_session,
+        stock_id,
+        _valid_financials(eps=float("nan"), net_income=float("nan")),
+    )
+    assert (result.kept, result.dropped) == (1, 1)
+    assert _stored(db_session, FinancialData.eps, stock_id) is None
+    assert _stored(db_session, FinancialData.validation_notes, stock_id) == {
+        "eps": "dropped_after_corporate_action"
+    }
+    # Net income isn't per-share: a split doesn't change it, so it's kept
+    assert _stored(db_session, FinancialData.net_income, stock_id) == Decimal("100.00")
+    assert _stored(db_session, FinancialData.retained_from, stock_id) == {
+        "net_income": "2025-08-01"
+    }
+
+
+def test_a_split_before_the_value_was_fetched_doesnt_null_it(db_session):
+    stock_id = upsert_stock(db_session, "TCS.NS", TCS_INFO)
+    _split(db_session, stock_id, date(2025, 8, 26))
+    store_financials(db_session, stock_id, _valid_financials())
+    _set_fetched_at(db_session, stock_id, date(2025, 9, 1))  # already restated
+    result = store_financials(db_session, stock_id, _valid_financials(eps=float("nan")))
+    assert (result.kept, result.dropped) == (1, 0)
+    assert _stored(db_session, FinancialData.eps, stock_id) == Decimal("10.0000")
+
+
+def test_a_split_after_a_kept_value_was_last_reported_nulls_it(db_session):
+    # Kept since 1 Nov 2025; later runs move fetched_at on, but not that date
+    stock_id = upsert_stock(db_session, "TCS.NS", TCS_INFO)
+    store_financials(db_session, stock_id, _valid_financials())
+    _set_fetched_at(db_session, stock_id, date(2025, 11, 1))
+    store_financials(db_session, stock_id, _valid_financials(eps=float("nan")))
+    _split(db_session, stock_id, date(2026, 1, 14))
+    result = store_financials(db_session, stock_id, _valid_financials(eps=float("nan")))
+    assert result.dropped == 1
+    assert _stored(db_session, FinancialData.eps, stock_id) is None

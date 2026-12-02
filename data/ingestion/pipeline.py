@@ -23,6 +23,7 @@ from data.database import SessionLocal
 from data.ingestion.exceptions import IngestionError
 from data.ingestion.financials_ingestion import (
     fetch_financials,
+    StoredFinancials,
     store_financials,
     validate_financials,
 )
@@ -53,6 +54,8 @@ class TickerResult:
     prices_rejected: int = 0
     financials_written: int = 0
     financial_rejections: int = 0
+    values_kept: int = 0  # stored values the source stopped reporting, kept
+    values_dropped: int = 0  # per-share values nulled after a corporate action
     error: str | None = None
     financials_error: str | None = None
 
@@ -105,13 +108,13 @@ def ingest_ticker(symbol: str) -> TickerResult:
         financials_error = f"{type(e).__name__}: {e}"
 
     # Phase 2: one transaction. s.begin() commits when the block ends, rolls back if anything raises
-    financials_written = 0
+    stored = StoredFinancials()
     with SessionLocal() as s, s.begin():
         stock_id = upsert_stock(s, symbol, info)
         prices_written = store_prices(s, stock_id, prices)
         store_splits(s, stock_id, splits)
         if financials is not None:
-            financials_written = store_financials(s, stock_id, financials)
+            stored = store_financials(s, stock_id, financials)
         # Always: reads stored financials, so earlier runs' figures get today's prices
         update_ratios(s, stock_id)
 
@@ -120,8 +123,10 @@ def ingest_ticker(symbol: str) -> TickerResult:
         status="partial" if financials_error else "ok",
         prices_written=prices_written,
         prices_rejected=len(rejected_prices),
-        financials_written=financials_written,
+        financials_written=stored.written,
         financial_rejections=len(fin_rejections),
+        values_kept=stored.kept,
+        values_dropped=stored.dropped,
         financials_error=financials_error,
     )
 
@@ -170,6 +175,15 @@ def ingest_all(symbols: list[str] | None = None) -> list[TickerResult]:
         counts["partial"],
         counts["failed"],
     )
+    kept = sum(r.values_kept for r in results)
+    dropped = sum(r.values_dropped for r in results)
+    if kept or dropped:
+        logger.warning(
+            "%d stored values no longer reported by the source were kept; "
+            "%d per-share values were nulled after a split or bonus issue",
+            kept,
+            dropped,
+        )
     for r in results:
         if r.status != "ok":
             logger.info(

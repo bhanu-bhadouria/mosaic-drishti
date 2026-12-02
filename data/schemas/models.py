@@ -153,6 +153,11 @@ class FinancialData(Base):
     stockholders_equity: Mapped[Decimal | None] = mapped_column(Numeric(20, 2))
     total_assets: Mapped[Decimal | None] = mapped_column(Numeric(20, 2))
     current_liabilities: Mapped[Decimal | None] = mapped_column(Numeric(20, 2))
+    # When ingestion last wrote this row from the source
+    fetched_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # Values kept after the source stopped reporting them: {field: the date the
+    # source last reported it, "YYYY-MM-DD"}. None if every value is current.
+    retained_from: Mapped[dict | None] = mapped_column(JSONB)
 
     # ── Derived ratios (calculated by us from the raw values above, never fetched) ──
     # Stored because agents read them often; recompute them if a raw value changes.

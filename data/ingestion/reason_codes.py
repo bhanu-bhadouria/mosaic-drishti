@@ -23,6 +23,12 @@ NON_POSITIVE_ASSETS = "non_positive_assets"
 NEGATIVE_DEBT = "negative_debt"
 EQUITY_EXCEEDS_ASSETS = "equity_exceeds_assets"
 
+# ── Storage: a stored value the source has stopped reporting ───────────────────
+# Normally the stored value is kept (store_financials never replaces a number
+# with NULL). But a per-share value fetched before a split or bonus issue is on
+# the old share count, and the source can't restate it any more, so it's nulled.
+DROPPED_AFTER_CORPORATE_ACTION = "dropped_after_corporate_action"
+
 # ── Ratios: why a ratio wasn't calculated ─────────────────────────────────────
 # Statements not in INR (or currency unknown): a rupee price over a foreign-currency
 # EPS is meaningless, so P/E and P/B are NULL. ROE, ROCE and D/E are unaffected:

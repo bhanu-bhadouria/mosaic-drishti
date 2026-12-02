@@ -7,12 +7,14 @@ converts types and writes. Each function has one job.
 """
 
 import logging
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 import yfinance as yf
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -20,7 +22,7 @@ from config.settings import settings
 from data.ingestion import reason_codes as rc
 from data.ingestion.convert import to_decimal
 from data.ingestion.exceptions import NoDataError
-from data.schemas.models import FinancialData
+from data.schemas.models import CorporateAction, FinancialData
 from data.universe import require_known_ticker
 
 logger = logging.getLogger(__name__)
@@ -63,6 +65,9 @@ STORED_COLUMNS = [
     "current_liabilities",
 ]
 
+
+# Per-share figures: a split or bonus issue puts them on a new share count
+PER_SHARE_COLUMNS = {"eps"}
 
 # Working columns that are stored under another name
 _STORED_NAME = {"eps_basic": "eps", "eps_diluted": "eps"}
@@ -224,32 +229,114 @@ def validate_financials(
     return valid, rejections
 
 
-def store_financials(session: Session, stock_id: int, df: pd.DataFrame) -> int:
-    """Upsert validated financial periods for one stock and return how many were written.
+@dataclass(frozen=True)
+class StoredFinancials:
+    """What store_financials() did. kept: stored values the source no longer
+    reported, kept. dropped: per-share values nulled after a corporate action."""
 
-    Takes the valid frame from validate_financials(). Does not commit.
+    written: int = 0
+    kept: int = 0
+    dropped: int = 0
+
+
+def store_financials(
+    session: Session, stock_id: int, df: pd.DataFrame
+) -> StoredFinancials:
+    """Upsert validated financial periods for one stock. Does not commit.
+
+    Takes the valid frame from validate_financials(). A stored number is never
+    replaced with NULL just because the source stopped reporting it (Yahoo has
+    dropped whole rows, e.g. EPS, for every stock): the stored value is kept, the
+    date it was last reported is recorded in retained_from, and a warning is
+    logged. Two kinds of NULL still overwrite:
+    - a validation NULL (a note in validation_notes): the source reported an
+      impossible value, which is an explicit signal;
+    - a per-share value last reported before a split or bonus issue in
+      corporate_actions: it's on the old share count and won't be restated, so
+      it's nulled with the note dropped_after_corporate_action.
+    A changed non-NULL value always updates. Call store_splits() first.
     """
-    records = [
-        {
+    now = datetime.now(UTC)
+    stored = {
+        (row.period_type, row.period_date): row
+        for row in session.scalars(
+            select(FinancialData).where(FinancialData.stock_id == stock_id)
+        )
+    }
+    action_dates = session.scalars(
+        select(CorporateAction.date).where(CorporateAction.stock_id == stock_id)
+    ).all()
+
+    records, kept, dropped = [], 0, 0
+    for row in df.to_dict("records"):
+        record = {
             "stock_id": stock_id,
             "period_type": row["period_type"],
             "period_date": row["period_date"],
             **{col: to_decimal(row[col]) for col in STORED_COLUMNS},
             "validation_notes": _notes(row["validation_notes"]),
+            "fetched_at": now,
         }
-        for row in df.to_dict("records")
-    ]
+        old = stored.get((row["period_type"], row["period_date"]))
+        retained = dict(old.retained_from or {}) if old is not None else {}
+        notes = dict(record["validation_notes"] or {})
+        for col in STORED_COLUMNS:
+            if record[col] is not None or col in notes:
+                retained.pop(col, None)  # reported (or explicitly rejected): current
+                continue
+            previous = getattr(old, col, None) if old is not None else None
+            if previous is None:
+                continue
+            last_reported = (
+                date.fromisoformat(retained[col])
+                if col in retained
+                else old.fetched_at.date()
+            )
+            where = f"stock_id={stock_id} {row['period_type']} {row['period_date']}"
+            if col in PER_SHARE_COLUMNS and any(
+                d > last_reported for d in action_dates
+            ):
+                notes[col] = rc.DROPPED_AFTER_CORPORATE_ACTION
+                retained.pop(col, None)
+                dropped += 1
+                logger.warning(
+                    "%s: %s no longer reported, and a split or bonus issue came after "
+                    "it was last reported (%s); nulled, not restated",
+                    where,
+                    col,
+                    last_reported,
+                )
+            else:
+                record[col] = previous
+                retained[col] = last_reported.isoformat()
+                kept += 1
+                logger.warning(
+                    "%s: %s no longer reported by the source; keeping the stored "
+                    "value (last reported %s)",
+                    where,
+                    col,
+                    last_reported,
+                )
+        record["validation_notes"] = notes or None
+        record["retained_from"] = retained or None
+        records.append(record)
     if not records:  # an empty list runs one parameterless INSERT, not zero inserts
-        return 0
+        return StoredFinancials()
 
     stmt = insert(FinancialData)
     stmt = stmt.on_conflict_do_update(
         constraint="uq_financial_stock_period",
-        # Plain excluded, no coalesce (unlike upsert_stock): there, None means "the fetch
-        # failed, keep what we had"; here it means "checked and absent or proven wrong",
-        # so it must overwrite a stored bad value, and restated figures replace old ones.
-        # validation_notes too: a clean re-run must clear an earlier run's notes.
-        set_={col: stmt.excluded[col] for col in [*STORED_COLUMNS, "validation_notes"]},
+        # The NULL rules above are applied before writing, so excluded holds the
+        # final value. validation_notes too: a clean re-run clears earlier notes.
+        set_={
+            col: stmt.excluded[col]
+            for col in [
+                *STORED_COLUMNS,
+                "validation_notes",
+                "fetched_at",
+                "retained_from",
+            ]
+        },
     )
     session.execute(stmt, records)
-    return len(records)
+    return StoredFinancials(written=len(records), kept=kept, dropped=dropped)

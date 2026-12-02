@@ -1,5 +1,6 @@
 """_with_retry and ingest_all's error policy, with sleep and the network mocked."""
 
+import logging
 from unittest import mock
 
 import pytest
@@ -86,3 +87,17 @@ def test_ingest_all_defaults_to_the_whole_universe(sleeps):
     ):
         results = pipeline.ingest_all()
     assert len(results) == 20
+
+
+def test_the_summary_counts_kept_and_dropped_values(sleeps, caplog):
+    results = {
+        "TCS.NS": TickerResult("TCS.NS", "ok", values_kept=8),
+        "INFY.NS": TickerResult("INFY.NS", "ok", values_kept=2, values_dropped=1),
+    }
+    with (
+        mock.patch.object(pipeline, "ingest_ticker", side_effect=results.get),
+        caplog.at_level(logging.WARNING, logger="data.ingestion.pipeline"),
+    ):
+        pipeline.ingest_all(["TCS.NS", "INFY.NS"])
+    assert "10 stored values no longer reported by the source were kept" in caplog.text
+    assert "1 per-share values were nulled after a split or bonus issue" in caplog.text

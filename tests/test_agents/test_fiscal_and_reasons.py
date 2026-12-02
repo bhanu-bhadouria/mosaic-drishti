@@ -59,5 +59,6 @@ def test_priority_order_covers_every_ratio_code():
         rc.NON_POSITIVE_ASSETS,
         rc.NEGATIVE_DEBT,
         rc.EQUITY_EXCEEDS_ASSETS,
+        rc.DROPPED_AFTER_CORPORATE_ACTION,  # a stored-value note, not a ratio's
     }
     assert set(rc.RATIO_REASON_PRIORITY) == _all_codes() - validation

@@ -25,6 +25,10 @@ REASON_TEXT = {
         "Not shown: the source reported shareholders' equity larger than total assets, "
         "which is impossible."
     ),
+    rc.DROPPED_AFTER_CORPORATE_ACTION: (
+        "Not shown: dropped by the data source after a corporate action (a split or "
+        "bonus issue), and the stored figure was never restated for it."
+    ),
     # Ratios: why a ratio wasn't calculated
     rc.NON_INR_REPORTING: (
         "Not calculated: the company's financial statements aren't reported in rupees "
