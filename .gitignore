@@ -55,3 +55,6 @@ evals/*/results/
 
 # Database snapshots (make snapshot / make restore)
 backups/
+
+# News-source spike: raw probe output holds publisher descriptions (ADR 0001 §5)
+spikes/news_sources/raw/
