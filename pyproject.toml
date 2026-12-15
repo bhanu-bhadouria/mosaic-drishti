@@ -41,7 +41,9 @@ dev = [
     "pytest-socket (>=0.8.1,<0.9.0)",
     "pytest-cov (>=7.1.0,<8.0.0)",
     "pandas-stubs (>=3.0.0.260204,<4.0.0.0)",
-    "pyyaml (>=6.0.3,<7.0.0)"
+    "pyyaml (>=6.0.3,<7.0.0)",
+    "feedparser (>=6.0.14,<7.0.0)",
+    "rapidfuzz (>=3.14.7,<4.0.0)"
 ]
 notebooks = [
     "tiktoken (>=0.14.0,<0.15.0)"

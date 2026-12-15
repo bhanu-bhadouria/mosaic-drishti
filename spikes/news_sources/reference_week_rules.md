@@ -30,4 +30,34 @@ Window: Mon 23 Nov – Sun 29 Nov 2026. Stocks: TCS, ICICI Bank, HUL.
 - notes = tags first, separated by "; ", then free text, e.g.
   `tz assumed IST; updated time only; page shows two bylines`.
 - Tags, spelled exactly: `excluded: passing mention`, `capped`,
-  `updated time only`, `relative only`, `tz assumed IST`.
+  `updated time only`, `relative only`, `tz assumed IST`, `shared subject`,
+  `published from metadata`.
+
+## Checks with no results
+- TCS: NSE announcements checked for 23–29 Nov, none found. (Nearest filings: 19 Nov and 30 Nov.)
+
+## Amendments
+- 2026-12-15, added after seeing the data: new tag `shared subject`. Use it when the story is
+  genuinely about this company and one or two others named in the headline (e.g. a court order
+  on two banks, a regulator's list of three banks, a brokerage adding three stocks to a
+  high-conviction list). The row counts for recall and is used in the timestamp error. Lists of
+  many stocks ("stocks to watch", market wraps) stay `excluded: passing mention`. This adds a
+  missing case; no earlier include/exclude decision was changed to fit results.
+- 2026-12-15, second amendment: new tag `published from metadata`. Use it when the
+  page shows only an "Updated" time but its metadata (JSON-LD datePublished) gives the
+  publish time. shown_time keeps the visible text; published_at_utc comes from the
+  metadata. The row is used in the timestamp error. Added for Economic Times.
+- ET rows were found by fetch_et_reference.py (ET's news sitemap, matching on title or
+  URL); every include/exclude decision was made by hand.
+
+## compare.py tag handling
+
+| tag                       | counts for subject recall | used in timestamp error |
+|---------------------------|---------------------------|-------------------------|
+| excluded: passing mention | no (mention recall only)  | no                      |
+| shared subject            | yes                       | yes                     |
+| published from metadata   | yes                       | yes                     |
+| tz assumed IST            | yes                       | yes, plus a second run without these rows |
+| updated time only         | yes                       | no                      |
+| relative only             | yes                       | no (no time)            |
+| capped                    | yes                       | yes                     |
