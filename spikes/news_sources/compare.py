@@ -59,6 +59,17 @@ KNOWN_TAGS = {T_EXCLUDED, T_SHARED, T_METADATA, T_TZ, T_UPDATED, T_RELATIVE, T_C
 NO_TIMESTAMP_TAGS = [T_EXCLUDED, T_UPDATED, T_RELATIVE]  # rows with these leave the timestamp error
 
 SOURCES = ["yfinance", "rss_et", "rss_bs", "gdelt", "marketaux", "nse_rss"]
+# Run notes recorded by hand, printed in the source's section of the report.
+NOTES = {
+    "gdelt": ["DOC API returned HTTP 429 on 2026-12-15 and 2026-12-16 from two different networks "
+              "(home + phone hotspot); not probed further."],
+    "marketaux": ["Timestamps look like publisher publish times: on the URL matches, Marketaux's time is "
+                  "seconds after the minute shown on the article page (e.g. page 15:22, Marketaux 15:22:37). "
+                  "So it is a `published`-basis source under ADR section 2, not a first-seen time.",
+                  "Free tier returns 3 items per page. TCS: meta.found = 11 but page 4 came back empty after "
+                  "9 unique items (2026-12-16), so 2 found items could not be fetched."],
+}
+
 DROPPED = {
     "rss_moneycontrol": "Dropped 2026-12-16. marketreports.xml and buzzingstocks.xml answer HTTP 200 but "
                         "their newest item is 2024-04-23 (frozen); https://www.moneycontrol.com/rss/ returned "
@@ -169,19 +180,22 @@ class Fetch:
     items: list[Item] = field(default_factory=list)
 
 
-def newest_files(source: str) -> dict[str, Path]:
-    """Newest raw file per file-stem prefix (stock or feed name)."""
+def newest_files(source: str) -> dict[str, list[Path]]:
+    """Per file-stem prefix (stock or feed name), every file of the newest run stamp.
+
+    File names are <key>_<stamp>.<ext> or, for paged sources, <key>_<stamp>_p<page>.<ext>.
+    """
     d = RAW_DIR / source
-    out: dict[str, Path] = {}
+    runs: dict[str, dict[str, list[Path]]] = {}
     if not d.is_dir():
-        return out
+        return {}
     for p in sorted(d.iterdir()):
         if not p.is_file():  # e.g. gdelt/attempts/
             continue
-        key = p.name.split("_", 1)[0]
-        if key not in out or p.name > out[key].name:
-            out[key] = p
-    return out
+        key, rest = p.name.split("_", 1)
+        stamp = re.split(r"[._]", rest, maxsplit=1)[0]
+        runs.setdefault(key, {}).setdefault(stamp, []).append(p)
+    return {key: stamps[max(stamps)] for key, stamps in runs.items()}
 
 
 def item(source, stock, headline, url, raw_ts, **extra) -> Item:
@@ -234,7 +248,7 @@ LOADERS = {"yfinance": load_yfinance, "rss_et": load_feed, "rss_bs": load_feed,
 
 def load_source(source: str) -> Fetch:
     f = Fetch(source)
-    for key, p in newest_files(source).items():
+    for key, p in ((k, p) for k, ps in newest_files(source).items() for p in ps):
         f.files.append(p.name)
         if p.name.endswith(".error.txt"):
             f.failures.append(f"{key}: {p.read_text().strip()}")
@@ -414,12 +428,31 @@ def report(refs: list[Ref], fetches: list[Fetch]) -> str:
     return "\n".join(out) + "\n"
 
 
+def marketaux_found_table() -> list[str]:
+    """meta.found (what Marketaux matched) vs items actually returned, newest run per stock."""
+    out = ["", "| stock | found (meta.found) | returned | pages |", "|---|---|---|---|"]
+    for key, paths in newest_files("marketaux").items():
+        found, returned = None, 0
+        for p in paths:
+            try:
+                body = json.loads(p.read_bytes())
+            except json.JSONDecodeError:
+                continue
+            found = body.get("meta", {}).get("found", found)
+            returned += len(body.get("data", []))
+        out.append(f"| {key} | {found} | {returned} | {len(paths)} |")
+    return out + [""]
+
+
 def section(f: Fetch, refs: list[Ref], ms: list[Match]) -> list[str]:
     out = [f"## {f.source}", ""]
     if not f.files:
         out += ["No raw files: the probe was skipped or not run.", ""]
         return out
     out += [f"- raw files read: {', '.join(f.files)}"]
+    out += [f"- **note:** {n}" for n in NOTES.get(f.source, [])]
+    if f.source == "marketaux":
+        out += marketaux_found_table()
     if f.failures:
         out += ["- failures:"] + [f"  - {x}" for x in f.failures]
     in_win = sum(in_window(i.utc) for i in f.items)
