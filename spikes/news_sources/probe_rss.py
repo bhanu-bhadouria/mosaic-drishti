@@ -1,18 +1,23 @@
-"""Probe 2: Economic Times and Moneycontrol market RSS feeds.
+"""Probe 2: Economic Times and Business Standard market RSS feeds.
 
 Network: one GET per feed URL below, 3 s apart. Nothing else.
 
 Feed URLs:
 - ET Markets > Stocks, taken from https://economictimes.indiatimes.com/rss.cms
   (checked 2026-12-15).
-- Moneycontrol: https://www.moneycontrol.com/rss/ returned HTTP 503 (Akamai error
-  page) to our User-Agent on 2026-12-15, so the URLs are Moneycontrol's
-  long-standing market feed names, not read off that page.
+- Business Standard Markets, taken from https://www.business-standard.com/rss-feeds/listing
+  (checked 2026-12-16): 35 items covering ~25 h, pubDate with +0530.
+  Livemint (https://www.livemint.com/rss) also has live markets/companies feeds,
+  but its markets feed covered only ~8 h, and leaving Livemint unpolled keeps one
+  reference outlet independent of our feeds.
+- Moneycontrol was DROPPED: marketreports.xml and buzzingstocks.xml answer HTTP 200
+  but their newest item is 2024-04-23 (frozen), and https://www.moneycontrol.com/rss/
+  returned HTTP 503 to our User-Agent (2026-12-15).
 
 RSS keeps only recent items, so little or nothing from 23-29 Nov is expected.
 That is a finding, not something to work around.
 
-Raw output: raw/rss_et/all_<stamp>.xml, raw/rss_moneycontrol/<feed>_<stamp>.xml
+Raw output: raw/rss_et/all_<stamp>.xml, raw/rss_bs/all_<stamp>.xml
 (feeds are not per stock; filtering by alias happens at read time).
 
 Run: poetry run python spikes/news_sources/probe_rss.py
@@ -27,8 +32,7 @@ from common import HEADERS, STOCKS, alias_regex, in_window, parse_ts, preview, r
 
 FEEDS = [
     ("rss_et", "all", "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms"),
-    ("rss_moneycontrol", "marketreports", "https://www.moneycontrol.com/rss/marketreports.xml"),
-    ("rss_moneycontrol", "buzzingstocks", "https://www.moneycontrol.com/rss/buzzingstocks.xml"),
+    ("rss_bs", "all", "https://www.business-standard.com/rss/markets-106.rss"),
 ]
 
 

@@ -9,9 +9,13 @@ How it works:
 
 It does NOT decide included/excluded. That stays a reviewer's call.
 
-Run:
-  pip install requests beautifulsoup4
-  python fetch_et_reference.py > et_candidates.tsv
+Run (requests and beautifulsoup4 are in the project's Poetry env; bs4 is in the dev group):
+  poetry install --with dev
+  poetry run python spikes/news_sources/fetch_et_reference.py > spikes/news_sources/et_candidates.tsv
+
+Note: the committed et_candidates.tsv (2026-12-15) was collected while this script still
+sent a Chrome User-Agent string. It now sends the spike's honest User-Agent and has not
+been re-run since.
 
 Prints only the data (tab-separated) on stdout. If it finds nothing, it prints the sitemap
 addresses it saw on stderr, so the selection rule can be fixed.
@@ -52,10 +56,7 @@ DATE_RE = re.compile(
 )
 
 session = requests.Session()
-session.headers["User-Agent"] = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
-)
+session.headers["User-Agent"] = "mosaic-drishti-research-spike/0.1"  # honest; never a browser string
 seen_maps: list[str] = []
 
 

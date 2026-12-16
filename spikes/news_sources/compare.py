@@ -15,6 +15,12 @@ Tags in `notes` are split on "; " and matched exactly. Their effect follows
 the "compare.py tag handling" table in reference_week_rules.md.
 
 Run: poetry run python spikes/news_sources/compare.py
+
+Live mode (no reference, no network): reads raw/live/<source>/*.xml written by
+snapshot_live.py and writes live_report.md with, per feed, the item turnover
+per hour and the oldest item in each snapshot, to size the polling interval.
+
+Run: poetry run python spikes/news_sources/compare.py --live
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ import json
 import re
 import statistics
 import string
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -51,7 +58,12 @@ T_CAPPED = "capped"
 KNOWN_TAGS = {T_EXCLUDED, T_SHARED, T_METADATA, T_TZ, T_UPDATED, T_RELATIVE, T_CAPPED}
 NO_TIMESTAMP_TAGS = [T_EXCLUDED, T_UPDATED, T_RELATIVE]  # rows with these leave the timestamp error
 
-SOURCES = ["yfinance", "rss_et", "rss_moneycontrol", "gdelt", "marketaux", "nse_rss"]
+SOURCES = ["yfinance", "rss_et", "rss_bs", "gdelt", "marketaux", "nse_rss"]
+DROPPED = {
+    "rss_moneycontrol": "Dropped 2026-12-16. marketreports.xml and buzzingstocks.xml answer HTTP 200 but "
+                        "their newest item is 2024-04-23 (frozen); https://www.moneycontrol.com/rss/ returned "
+                        "HTTP 503 to our User-Agent (2026-12-15). Replaced by Business Standard Markets RSS (rss_bs).",
+}
 NSE_COMPANY = {
     "TCS": "tata consultancy services limited",
     "ICICIBANK": "icici bank limited",
@@ -216,7 +228,7 @@ def load_nse(f: Fetch, key: str, p: Path) -> None:
                                 e.get("published")))
 
 
-LOADERS = {"yfinance": load_yfinance, "rss_et": load_feed, "rss_moneycontrol": load_feed,
+LOADERS = {"yfinance": load_yfinance, "rss_et": load_feed, "rss_bs": load_feed,
            "gdelt": load_gdelt, "marketaux": load_marketaux, "nse_rss": load_nse}
 
 
@@ -397,6 +409,7 @@ def report(refs: list[Ref], fetches: list[Fetch]) -> str:
         out.append(f"| {f.source} | {status[:120]} | {pct(len(ms_subj), len(subj))} | "
                    f"{pct(len(ms), len(refs))} | {e} |")
         details += section(f, refs, ms)
+    out += ["", "**Dropped sources:**", ""] + [f"- {k}: {v}" for k, v in DROPPED.items()]
     out += [""] + details + [""] + consistency_section(refs)
     return "\n".join(out) + "\n"
 
@@ -479,7 +492,97 @@ def consistency_section(refs: list[Ref]) -> list[str]:
     return out + [""]
 
 
+# ---------- live mode: feed turnover, to size the polling interval ----------
+
+LIVE_DIR = RAW_DIR / "live"
+LIVE_REPORT = HERE / "live_report.md"
+
+
+@dataclass
+class Snapshot:
+    fetched: datetime  # from the file name: our own UTC clock
+    keys: list[str]  # item identity, feed order
+    oldest_raw: str
+    oldest_utc: datetime | None
+    oldest_how: str
+
+
+def read_snapshot(p: Path) -> Snapshot:
+    fetched = datetime.strptime(p.name.split(".")[0], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    entries = feedparser.parse(p.read_bytes()).entries
+    keys = [e.get("id") or e.get("link") or e.get("title", "") for e in entries]
+    parsed = [(parse_ts(e.get("published")), e.get("published", "")) for e in entries]
+    aware = [(dt, raw) for (dt, _), raw in parsed if dt]
+    if entries and len(aware) == len(entries):
+        dt, raw = min(aware)
+        return Snapshot(fetched, keys, raw, dt, "earliest timestamp")
+    # Some timestamps are NAIVE (NSE): don't give them a zone; take the last item in feed order.
+    raw = entries[-1].get("published", "") if entries else ""
+    return Snapshot(fetched, keys, raw, None, "last in feed order; timestamp NAIVE, not converted")
+
+
+def live_feed_section(source: str, files: list[Path], errors: int) -> list[str]:
+    snaps = [read_snapshot(p) for p in files]
+    out = [f"## {source}", "", f"- snapshots: {len(snaps)}; failed fetches: {errors}"]
+    if not snaps:
+        return out + [""]
+    out += ["", "| fetched (UTC) | items | oldest item (raw) | oldest age at fetch, h | new since previous | "
+                "hours since previous | new per hour | items kept from previous |",
+            "|---|---|---|---|---|---|---|---|"]
+    rates, gaps, ages, held = [], 0, [], []
+    for prev, s in zip([None] + snaps[:-1], snaps):
+        age = (s.fetched - s.oldest_utc).total_seconds() / 3600 if s.oldest_utc else None
+        if age is not None:
+            ages.append(age)
+        if prev is None:
+            out.append(f"| {s.fetched:%Y-%m-%d %H:%M} | {len(s.keys)} | {s.oldest_raw} | "
+                       f"{f'{age:.1f}' if age is not None else 'n/a (NAIVE)'} | - | - | - | - |")
+            continue
+        new = len(set(s.keys) - set(prev.keys))
+        kept = len(set(s.keys) & set(prev.keys))
+        hours = (s.fetched - prev.fetched).total_seconds() / 3600
+        rate = new / hours if hours else 0.0
+        rates.append(rate)
+        if rate:
+            held.append(len(s.keys) / rate)
+        gap = " **GAP: nothing from previous snapshot left**" if kept == 0 else ""
+        gaps += kept == 0
+        out.append(f"| {s.fetched:%Y-%m-%d %H:%M} | {len(s.keys)} | {s.oldest_raw} | "
+                   f"{f'{age:.1f}' if age is not None else 'n/a (NAIVE)'} | {new} | {hours:.1f} | {rate:.1f} | "
+                   f"{kept}{gap} |")
+    out += ["", "Summary:"]
+    if rates:
+        out += [f"- new items per hour: median {statistics.median(rates):.1f}, max {max(rates):.1f}"]
+    if held:
+        out += [f"- hours of items the feed holds (items / new per hour): min {min(held):.1f}, "
+                f"median {statistics.median(held):.1f}"]
+    if ages:
+        out += [f"- age of the oldest item at fetch time, hours: min {min(ages):.1f}, median {statistics.median(ages):.1f}"]
+    out += [f"- snapshot pairs with no overlap (items may have been missed): {gaps}",
+            f"- oldest item method: {snaps[0].oldest_how}", ""]
+    return out
+
+
+def live_report() -> str:
+    out = ["# Live feed turnover", "",
+           f"Generated by compare.py --live at {datetime.now(timezone.utc):%Y-%m-%d %H:%M}Z from {LIVE_DIR.name}/. "
+           "Fetch times come from our own UTC clock (the file names). Item identity = guid, else link.",
+           "A safe polling interval is shorter than the smallest 'hours of items the feed holds' and the smallest "
+           "'oldest age at fetch'. A GAP means the feed rolled over between two snapshots; "
+           "after a GAP the new-per-hour figure is only a lower bound.", ""]
+    if not LIVE_DIR.is_dir():
+        return "\n".join(out + ["No live snapshots yet: run snapshot_live.py."]) + "\n"
+    for d in sorted(p for p in LIVE_DIR.iterdir() if p.is_dir()):
+        files = sorted(d.glob("*.xml"))
+        out += live_feed_section(d.name, files, len(list(d.glob("*.error.txt"))))
+    return "\n".join(out) + "\n"
+
+
 def main() -> None:
+    if "--live" in sys.argv:
+        LIVE_REPORT.write_text(live_report(), encoding="utf-8")
+        print(f"wrote {LIVE_REPORT.relative_to(HERE.parents[1])}")
+        return
     refs = load_reference()
     fetches = [load_source(s) for s in SOURCES]
     REPORT.write_text(report(refs, fetches), encoding="utf-8")
