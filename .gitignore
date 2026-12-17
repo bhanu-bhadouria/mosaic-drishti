@@ -31,9 +31,10 @@ logs/*.log
 .vscode/
 .idea/
 
-# Data files
+# Data files: ignored by folder, not by extension, so hand-made CSVs
+# (spikes/news_sources/reference_week.csv, evals/sentiment/labels.csv) are committed.
+# data/ itself is code; only its data folders are ignored.
 data/raw/
-*.csv
 *.parquet
 
 # Model files
@@ -58,7 +59,3 @@ backups/
 
 # News-source spike: raw probe output holds publisher descriptions (ADR 0001 §5)
 spikes/news_sources/raw/
-# The hand-built reference week is committed (the global *.csv rule above would hide it)
-!spikes/news_sources/reference_week.csv
-# Hand-made sentiment labels are committed (evaluation-only; docs/labelling_guide.md)
-!evals/sentiment/labels.csv
