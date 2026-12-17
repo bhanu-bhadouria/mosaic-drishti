@@ -14,6 +14,12 @@ Each period is compared with the period of the same type one year earlier
 skipped if either value is missing or zero, or the sign flips (a loss year
 turning into a profit has no meaningful multiple). Two negative values (two
 loss years, say) are compared by size.
+
+One sign flip is flagged, as its own kind: equity turning negative, or negative
+equity turning positive ("equity sign change"). Net income changing sign is
+ordinary (a loss year), but equity changing sign means accumulated losses wiped
+out the shareholders' capital, or a recapitalisation: rare for these companies,
+and also what a sign error in the data looks like.
 """
 
 import logging
@@ -37,6 +43,12 @@ LEVEL_FIELDS = [
     "stockholders_equity",
 ]
 
+FACTOR = (
+    "factor"  # more than max_factor times (or under 1/max_factor of) a year earlier
+)
+EQUITY_SIGN_CHANGE = "equity_sign_change"
+SIGN_CHANGE_FIELDS = {"stockholders_equity"}
+
 # "One year earlier": quarter and year ends are 365 or 366 days apart; allow
 # for a company that moved its year end by a couple of weeks.
 _YEAR_MIN, _YEAR_MAX = timedelta(days=350), timedelta(days=380)
@@ -50,6 +62,7 @@ class Jump:
     field: str
     previous: Decimal
     current: Decimal
+    kind: str = FACTOR
 
     @property
     def factor(self) -> float:
@@ -57,6 +70,11 @@ class Jump:
         return float(abs(self.current) / abs(self.previous))
 
     def describe(self, symbol: str) -> str:
+        if self.kind == EQUITY_SIGN_CHANGE:
+            return (
+                f"{symbol} {self.period_type} {self.period_date}: {self.field} changed sign "
+                f"since {self.previous_date} ({self.current} vs {self.previous})"
+            )
         return (
             f"{symbol} {self.period_type} {self.period_date}: {self.field} is "
             f"{self.factor:.2f}x the {self.previous_date} figure ({self.current} vs {self.previous})"
@@ -74,6 +92,13 @@ def is_implausible(
     factor = abs(current) / abs(previous)
     limit = Decimal(str(max_factor))
     return factor > limit or factor < 1 / limit
+
+
+def is_sign_change(previous: Decimal | None, current: Decimal | None) -> bool:
+    """True if one value is positive and the other negative (zero or missing: False)."""
+    if previous is None or current is None or previous == 0 or current == 0:
+        return False
+    return (previous > 0) != (current > 0)
 
 
 def find_jumps(rows: list[FinancialData], max_factor: float) -> list[Jump]:
@@ -98,16 +123,22 @@ def find_jumps(rows: list[FinancialData], max_factor: float) -> list[Jump]:
             for field in LEVEL_FIELDS:
                 old, new = getattr(previous, field), getattr(row, field)
                 if is_implausible(old, new, max_factor):
-                    jumps.append(
-                        Jump(
-                            period_type,
-                            row.period_date,
-                            previous.period_date,
-                            field,
-                            old,
-                            new,
-                        )
+                    kind = FACTOR
+                elif field in SIGN_CHANGE_FIELDS and is_sign_change(old, new):
+                    kind = EQUITY_SIGN_CHANGE
+                else:
+                    continue
+                jumps.append(
+                    Jump(
+                        period_type,
+                        row.period_date,
+                        previous.period_date,
+                        field,
+                        old,
+                        new,
+                        kind,
                     )
+                )
     return jumps
 
 
@@ -133,11 +164,16 @@ def update_plausibility_flags(
     jumps = find_jumps(rows, settings.INGEST_PLAUSIBILITY_MAX_FACTOR)
     flags: dict[tuple[str, date], dict] = {}
     for j in jumps:
-        flags.setdefault((j.period_type, j.period_date), {})[j.field] = {
+        flag = {
+            "kind": j.kind,
             "previous_period": j.previous_date.isoformat(),
             "previous": str(j.previous),
-            "factor": round(j.factor, 2),
         }
+        if j.kind == FACTOR:
+            flag["factor"] = round(j.factor, 2)
+        else:
+            flag["now_negative"] = j.current < 0
+        flags.setdefault((j.period_type, j.period_date), {})[j.field] = flag
         logger.warning(
             "Implausible change (flagged, not blocked): %s", j.describe(symbol)
         )

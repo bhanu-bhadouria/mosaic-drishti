@@ -476,6 +476,7 @@ def test_a_three_x_jump_is_flagged_written_and_cleared_when_corrected(
     assert row.revenue == Decimal("3100.00")  # flagged, not blocked
     assert row.plausibility_flags == {
         "revenue": {
+            "kind": "factor",
             "previous_period": "2025-03-31",
             "previous": "1000.00",
             "factor": 3.1,
@@ -488,3 +489,31 @@ def test_a_three_x_jump_is_flagged_written_and_cleared_when_corrected(
     (result,) = run(revenue=1200.0)  # the source corrects it
     assert stored_fy26().plausibility_flags is None
     assert result.implausible == []
+
+
+def test_equity_turning_negative_is_stored_as_an_equity_sign_change(
+    db_session, test_sessionmaker, make_prices
+):
+    symbol = pipeline.get_all_tickers()[0]
+    fetched = _fetched(symbol, make_prices)
+    fetched.financials = _two_years(stockholders_equity=-50.0)
+    with (
+        mock.patch.object(pipeline, "SessionLocal", test_sessionmaker),
+        mock.patch.object(pipeline, "fetch_ticker", return_value=fetched),
+        mock.patch.object(pipeline.time, "sleep"),
+    ):
+        (result,) = pipeline.ingest_all([symbol])
+    flags = db_session.scalar(
+        select(FinancialData.plausibility_flags)
+        .join(Stock)
+        .where(Stock.symbol == symbol, FinancialData.period_date == FY26)
+    )
+    assert flags == {
+        "stockholders_equity": {
+            "kind": "equity_sign_change",
+            "previous_period": "2025-03-31",
+            "previous": "500.00",
+            "now_negative": True,
+        }
+    }
+    assert "stockholders_equity changed sign" in result.implausible[0]

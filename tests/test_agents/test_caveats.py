@@ -8,6 +8,7 @@ import pytest
 from agents.tools.caveats import (
     KNOWN_ISSUES,
     caveats_for,
+    FlaggedChange,
     corporate_action_adjusted,
     implausible_change,
 )
@@ -97,11 +98,39 @@ def test_registry_codes_are_unique():
 def test_implausible_change_names_each_flagged_figure():
     caveat = implausible_change(
         [
-            ("FY2026", "revenue", "FY2025", 3.1),
-            ("FY2026", "stockholders_equity", "FY2025", 0.3),
+            FlaggedChange("FY2026", "revenue", "FY2025", "factor", factor=3.1),
+            FlaggedChange(
+                "FY2026", "stockholders_equity", "FY2025", "factor", factor=0.3
+            ),
         ]
     )
     assert caveat.code == "implausible_change"
     assert "revenue for FY2026 is 3.1x the FY2025 figure" in caveat.message
     assert "shareholders' equity for FY2026 is 0.3x the FY2025 figure" in caveat.message
     assert f"`{caveat.code}`" in DOC.read_text()
+
+
+@pytest.mark.parametrize(
+    ("now_negative", "text"),
+    [
+        (
+            True,
+            "shareholders' equity for FY2026 turned negative (it was positive in FY2025)",
+        ),
+        (
+            False,
+            "shareholders' equity for FY2026 turned positive (it was negative in FY2025)",
+        ),
+    ],
+)
+def test_implausible_change_describes_an_equity_sign_change(now_negative, text):
+    change = FlaggedChange(
+        "FY2026",
+        "stockholders_equity",
+        "FY2025",
+        "equity_sign_change",
+        now_negative=now_negative,
+    )
+    caveat = implausible_change([change])
+    assert text in caveat.message
+    assert "equity changing sign" in caveat.message

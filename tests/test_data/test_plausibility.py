@@ -7,7 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from data.ingestion.plausibility import LEVEL_FIELDS, find_jumps, is_implausible
+from data.ingestion.plausibility import (
+    EQUITY_SIGN_CHANGE,
+    FACTOR,
+    LEVEL_FIELDS,
+    find_jumps,
+    is_implausible,
+)
 
 FY24, FY25, FY26 = date(2024, 3, 31), date(2025, 3, 31), date(2026, 3, 31)
 D = Decimal
@@ -85,3 +91,32 @@ def test_annual_and_quarterly_are_never_compared_with_each_other():
 def test_eps_is_not_a_level_figure():
     # Per-share figures move with splits and bonus issues; they have their own caveat
     assert "eps" not in LEVEL_FIELDS
+
+
+@pytest.mark.parametrize(
+    ("previous", "current", "now_negative"),
+    [(D("100"), D("-20"), True), (D("-20"), D("100"), False)],
+)
+def test_equity_changing_sign_is_its_own_flag(previous, current, now_negative):
+    rows = [
+        row(FY25, stockholders_equity=previous),
+        row(FY26, stockholders_equity=current),
+    ]
+    (jump,) = find_jumps(rows, 3.0)
+    assert (jump.field, jump.kind) == ("stockholders_equity", EQUITY_SIGN_CHANGE)
+    assert (jump.current < 0) is now_negative
+    assert "stockholders_equity changed sign since 2025-03-31" in jump.describe("X.NS")
+
+
+def test_net_income_changing_sign_is_still_skipped():
+    rows = [row(FY25, net_income=D("100")), row(FY26, net_income=D("-500"))]
+    assert find_jumps(rows, 3.0) == []
+
+
+def test_negative_equity_growing_more_than_3x_is_a_factor_flag_not_a_sign_change():
+    rows = [
+        row(FY25, stockholders_equity=D("-10")),
+        row(FY26, stockholders_equity=D("-50")),
+    ]
+    (jump,) = find_jumps(rows, 3.0)
+    assert jump.kind == FACTOR

@@ -165,6 +165,12 @@ unexplained or unverified, so treat the affected values with care.
   (`INGEST_PLAUSIBILITY_MAX_FACTOR`, `data/ingestion/plausibility.py`). Skipped: a missing
   or zero value, no period a year earlier, or a sign flip (a loss turning into a profit
   has no meaningful multiple).
+- **Equity sign change:** the one sign flip that is flagged, as its own kind: equity
+  turning negative, or negative equity turning positive. Net income changing sign is an
+  ordinary loss year, but equity changing sign means accumulated losses wiped out the
+  shareholders' capital (or a recapitalisation): rare for these companies, and also what
+  a sign error in the data looks like. The caveat says "turned negative" or "turned
+  positive" instead of a multiple.
 - **Why flag, not block:** a change that size is more often a data error (unit slip,
   restatement, change of accounting basis) than a real one, but real ones happen (an
   acquisition, a one-off gain). The figure is written; the flag is logged, listed in the

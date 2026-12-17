@@ -302,3 +302,15 @@ def test_withheld_figures_get_no_implausible_change_caveat(db_session):
     )
     result = _financial_summary(db_session, "HDFCBANK.NS")
     assert "implausible_change" not in [c.code for c in result.caveats]
+
+
+def test_equity_turning_negative_gets_its_own_wording(db_session):
+    _ingest(
+        db_session,
+        "INFY.NS",
+        INFO,
+        [_period("annual", FY25), _period("annual", FY26, stockholders_equity=-50.0)],
+    )
+    result = _financial_summary(db_session, "INFY.NS")
+    (caveat,) = [c for c in result.caveats if c.code == "implausible_change"]
+    assert "shareholders' equity for FY2026 turned negative" in caveat.message

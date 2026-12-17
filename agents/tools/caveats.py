@@ -8,6 +8,7 @@ A test checks every code here is documented there.
 """
 
 from datetime import date
+from typing import NamedTuple
 
 from pydantic import Field
 
@@ -59,22 +60,45 @@ _LEVEL_FIELD_NAMES = {
 }
 
 
-def implausible_change(jumps: list[tuple[str, str, str, float]]) -> Caveat:
-    """For results containing a level figure flagged at ingest for changing more
-    than 3x year on year: (period label, stored field, previous period label,
-    factor), in the order the periods are returned."""
-    described = "; ".join(
-        f"{_LEVEL_FIELD_NAMES.get(field, field)} for {period} is {factor:g}x the "
-        f"{previous} figure"
-        for period, field, previous, factor in jumps
-    )
+class FlaggedChange(NamedTuple):
+    """One figure flagged at ingest (data/ingestion/plausibility.py)."""
+
+    period_label: str  # e.g. "FY2026"
+    field: str  # stored field name
+    previous_label: str  # the period a year earlier
+    kind: str  # "factor" or "equity_sign_change"
+    factor: float | None = None  # for "factor"
+    now_negative: bool | None = None  # for "equity_sign_change"
+
+
+def _describe(change: FlaggedChange) -> str:
+    name = _LEVEL_FIELD_NAMES.get(change.field, change.field)
+    if change.kind == "equity_sign_change":
+        now, was = (
+            ("negative", "positive")
+            if change.now_negative
+            else ("positive", "negative")
+        )
+        return (
+            f"{name} for {change.period_label} turned {now} "
+            f"(it was {was} in {change.previous_label})"
+        )
+    return f"{name} for {change.period_label} is {change.factor:g}x the {change.previous_label} figure"
+
+
+def implausible_change(changes: list[FlaggedChange]) -> Caveat:
+    """For results containing figures flagged at ingest: a level figure more than
+    3x (or under 1/3 of) the year before, or equity changing sign. In the order the
+    periods are returned."""
+    described = "; ".join(_describe(c) for c in changes)
     return Caveat(
         code="implausible_change",
         message=(
             f"Unusually large year-on-year change: {described}. A change of more than 3x "
-            "either way is more often a data problem (a unit slip, a restatement, a change "
-            "of accounting basis) than a real one, and it hasn't been checked against the "
-            "annual report. Treat the figure, and anything computed from it, with caution."
+            "either way, or equity changing sign, is more often a data problem (a unit "
+            "slip, a sign error, a restatement, a change of accounting basis) than a real "
+            "one, and it hasn't been checked against the annual report. Treat the figure, "
+            "and anything computed from it, with caution."
         ),
     )
 

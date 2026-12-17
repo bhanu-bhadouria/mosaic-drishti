@@ -23,6 +23,7 @@ from agents.tools.caveats import (
     SECTOR_UNKNOWN,
     caveats_for,
     corporate_action_adjusted,
+    FlaggedChange,
     implausible_change,
 )
 from agents.tools.fiscal import fiscal_label
@@ -189,19 +190,21 @@ def _corporate_actions(
     return [(a.date, float(a.split_ratio)) for a in actions]
 
 
-def _flagged_jumps(rows: list[FinancialData]) -> list[tuple[str, str, str, float]]:
-    """Level figures flagged at ingest (data/ingestion/plausibility.py) in the returned
-    periods, newest period first: (period label, field, previous period label, factor)."""
+def _flagged_jumps(rows: list[FinancialData]) -> list[FlaggedChange]:
+    """Figures flagged at ingest (data/ingestion/plausibility.py) in the returned
+    periods, newest period first."""
     out = []
     for row in rows:
         for col, flag in (row.plausibility_flags or {}).items():
             previous = date.fromisoformat(flag["previous_period"])
             out.append(
-                (
-                    fiscal_label(row.period_type, row.period_date),
-                    col,
-                    fiscal_label(row.period_type, previous),
-                    flag["factor"],
+                FlaggedChange(
+                    period_label=fiscal_label(row.period_type, row.period_date),
+                    field=col,
+                    previous_label=fiscal_label(row.period_type, previous),
+                    kind=flag.get("kind", "factor"),
+                    factor=flag.get("factor"),
+                    now_negative=flag.get("now_negative"),
                 )
             )
     return out
