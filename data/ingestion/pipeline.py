@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar, get_args
 
+import pandas as pd
 from yfinance.exceptions import YFRateLimitError
 
 from config.settings import settings
@@ -173,6 +174,27 @@ def find_mass_changes(fetched: list[FetchedTicker]) -> dict[str, list[str]]:
     )
 
 
+def field_coverage(fetched: list[FetchedTicker], total: int) -> dict[str, int]:
+    """For each stored field: how many stocks' latest fetched annual period has a value.
+
+    Counted from what the source reported in this run, not from the database: stored
+    values are kept when the source stops reporting them, so stored coverage would
+    hide a loss (docs/incidents/2026-12-02-eps-loss.md). A stock whose fetch or
+    financials failed counts as having no value; total is the run's stock count.
+    """
+    counts = dict.fromkeys(STORED_COLUMNS, 0)
+    for f in fetched:
+        if f.financials is None:
+            continue
+        annual = f.financials[f.financials["period_type"] == "annual"]
+        if annual.empty:
+            continue
+        latest = annual.sort_values("period_date").iloc[-1]
+        for col in STORED_COLUMNS:
+            counts[col] += bool(pd.notna(latest[col]))
+    return counts
+
+
 def ingest_all(symbols: list[str] | None = None) -> list[TickerResult]:
     """Ingest every symbol (default: the whole universe) and log a summary.
 
@@ -248,6 +270,10 @@ def ingest_all(symbols: list[str] | None = None) -> list[TickerResult]:
             kept,
             dropped,
         )
+    coverage = field_coverage(fetched, len(symbols))
+    logger.info("Coverage (latest annual period the source reported, this run):")
+    for name, n in coverage.items():
+        logger.info("  %s: %d/%d stocks have a value", name, n, len(symbols))
     for name, affected in stopped.items():
         logger.error("Not written (mass change): %s for %s", name, ", ".join(affected))
     for r in results:
