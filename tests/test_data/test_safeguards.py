@@ -58,3 +58,10 @@ def test_the_threshold_is_configurable():
 def test_fields_are_counted_separately():
     changed = {**symbols(6), "X.NS": {"revenue"}}
     assert list(mass_changes(changed, 20, 0.25)) == ["eps"]
+
+
+def test_eps_restored_for_the_whole_universe_is_not_a_mass_change():
+    # Yahoo restoring EPS after the 2026-12-02 loss: stored NULL -> a value, all 20 stocks
+    gap = {("annual", FY26): {"revenue": Decimal("1000.00"), "eps": None}}
+    changed = {f"S{i}.NS": changed_fields(gap, fetched(eps=10.0), COLS) for i in range(20)}
+    assert mass_changes(changed, 20, 0.25) == {}

@@ -407,3 +407,28 @@ def test_the_threshold_setting_is_used(db_session, six_stocks, monkeypatch):
     results = run({s: 12.5 for s in symbols})  # 6 is not more than 50% of 20
     assert all(r.frozen_fields == [] for r in results)
     assert _eps(db_session, symbols[0]) == Decimal("12.5000")
+
+
+def test_eps_restored_for_all_twenty_stocks_is_written(
+    db_session, test_sessionmaker, make_prices
+):
+    """The recovery case: Yahoo restores EPS for the whole universe at once. Stored
+    NULL -> a value isn't a change, so the safeguard must not stop it."""
+    symbols = pipeline.get_all_tickers()
+    assert len(symbols) == 20
+
+    def run(eps):
+        fetched = {s: _fetched(s, make_prices, eps=eps) for s in symbols}
+        with (
+            mock.patch.object(pipeline, "SessionLocal", test_sessionmaker),
+            mock.patch.object(pipeline, "fetch_ticker", side_effect=fetched.get),
+            mock.patch.object(pipeline.time, "sleep"),
+        ):
+            return pipeline.ingest_all(symbols)
+
+    run(float("nan"))  # EPS missing everywhere, as after the 2026-12-02 loss
+    assert {_eps(db_session, s) for s in symbols} == {None}
+
+    results = run(10.0)
+    assert all(r.frozen_fields == [] for r in results)
+    assert {_eps(db_session, s) for s in symbols} == {Decimal("10.0000")}
