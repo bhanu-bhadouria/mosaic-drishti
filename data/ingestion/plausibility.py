@@ -15,13 +15,14 @@ skipped if either value is missing or zero, or the sign flips (a loss year
 turning into a profit has no meaningful multiple). Two negative values (two
 loss years, say) are compared by size.
 
-Debt has a materiality floor: a debt change isn't flagged when the larger of
-the two years' debt is under INGEST_DEBT_MATERIALITY (5%) of that year's total
-assets. A near-debt-free company's debt can triple without it mattering (ITC:
-0.32% -> 2.56% of assets; Maruti: 1.24% -> 0.10%). Only the larger year is
-tested, so a jump from 0.5% to 40% of assets is still flagged. 5% is a judgement
-call, not a measured value. If that year's total assets are missing, the normal
-3x rule applies.
+Debt has a materiality floor: a debt change isn't flagged when debt is under
+INGEST_DEBT_MATERIALITY (5%) of total assets in both years, each year's debt
+against its own total assets. A near-debt-free company's debt can triple without
+it mattering (ITC: 0.32% -> 2.56% of assets; Maruti: 1.24% -> 0.10%). One year at
+or above the floor is enough to flag: 0.5% -> 40% of assets is flagged, and so is
+10% -> 3% (debt 10 of assets 100 -> 30 of 1000), although debt tripled into a much
+bigger balance sheet. 5% is a judgement call, not a measured value. If either
+year's total assets are missing, the normal 3x rule applies.
 
 One sign flip is flagged, as its own kind: equity turning negative, or negative
 equity turning positive ("equity sign change"). Net income changing sign is
@@ -110,15 +111,22 @@ def is_sign_change(previous: Decimal | None, current: Decimal | None) -> bool:
 
 
 def debt_immaterial(previous, current, materiality: float) -> bool:
-    """True if the larger of the two years' debt is under materiality x that same
-    year's total assets. False (check as normal) if either debt or that year's total
-    assets is missing. Only the larger year counts: 0.5% -> 40% of assets is material."""
-    if previous.total_debt is None or current.total_debt is None:
-        return False
-    larger = max(previous, current, key=lambda r: r.total_debt)
-    if larger.total_assets is None or larger.total_assets <= 0:
-        return False
-    return larger.total_debt < Decimal(str(materiality)) * larger.total_assets
+    """True if debt is under materiality x total assets in both years, each year's
+    debt against its own total assets: max(debt_prev/assets_prev,
+    debt_curr/assets_curr) < materiality. False (check as normal) if either year's
+    debt or total assets is missing.
+
+    When the readings disagree, prefer the one that flags more: a year that was
+    heavily indebted relative to its size must not be silenced because the other
+    year had more debt in absolute terms (10 of assets 100 -> 30 of 1000 is
+    flagged: 10% of assets in the first year)."""
+    limit = Decimal(str(materiality))
+    for r in (previous, current):
+        if r.total_debt is None or r.total_assets is None or r.total_assets <= 0:
+            return False
+        if r.total_debt >= limit * r.total_assets:
+            return False
+    return True
 
 
 def find_jumps(

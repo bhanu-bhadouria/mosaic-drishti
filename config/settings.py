@@ -72,8 +72,8 @@ class Settings:
     # A level figure (revenue, net income, assets, debt, equity) more than this many
     # times, or under 1/this, the figure a year earlier is flagged (data/ingestion/plausibility.py)
     INGEST_PLAUSIBILITY_MAX_FACTOR: float = float(os.getenv("INGEST_PLAUSIBILITY_MAX_FACTOR", "3.0"))
-    # Debt isn't checked when the larger of the two years' debt is under this share of
-    # that year's total assets. 5% is a judgement call, not a measured value.
+    # Debt isn't checked when it is under this share of total assets in both years
+    # (each year against its own assets). 5% is a judgement call, not a measured value.
     INGEST_DEBT_MATERIALITY: float = float(os.getenv("INGEST_DEBT_MATERIALITY", "0.05"))
 
     # ── Agent Behaviour ───────────────────────────────────────────────────────

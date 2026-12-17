@@ -11,6 +11,7 @@ from data.ingestion.plausibility import (
     EQUITY_SIGN_CHANGE,
     FACTOR,
     LEVEL_FIELDS,
+    debt_immaterial,
     find_jumps,
     is_implausible,
 )
@@ -150,14 +151,29 @@ def test_maruti_like_debt_falling_under_five_percent_is_skipped():
 
 
 def test_a_jump_to_a_material_level_is_still_flagged():
-    # Only the larger year is tested: 0.5% -> 40% of assets is material
+    # 0.5% -> 40% of assets: one year at or above the floor is enough
     (jump,) = debt_flags(debt_pair("5", "400"))
     assert jump.factor == pytest.approx(80)
 
 
+def test_a_heavily_indebted_smaller_year_is_material():
+    # 10/100 -> 30/1000: the year with more debt is only 3% of its assets, but the
+    # year with less debt was 10% of its (much smaller) assets, so the floor
+    # doesn't apply. (30/10 is exactly 3x, which the 3x rule itself doesn't flag,
+    # so the floor is checked directly here and end to end below at 4x.)
+    previous, current = debt_pair("10", "30", prev_assets="100", curr_assets="1000")
+    assert debt_immaterial(previous, current, 0.05) is False
+
+
+def test_a_heavily_indebted_smaller_year_is_flagged():
+    (jump,) = debt_flags(debt_pair("10", "40", prev_assets="100", curr_assets="1000"))
+    assert jump.factor == pytest.approx(4)
+
+
 def test_missing_total_assets_falls_back_to_the_3x_rule():
-    # The larger year (FY26) has no total assets, so there's nothing to compare with
+    # One year has no total assets, so its ratio can't be checked
     assert len(debt_flags(debt_pair("3.2", "25.6", curr_assets=None))) == 1
+    assert len(debt_flags(debt_pair("3.2", "25.6", prev_assets=None))) == 1
 
 
 def test_the_floor_applies_to_debt_only():
