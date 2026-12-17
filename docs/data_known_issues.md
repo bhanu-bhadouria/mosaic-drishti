@@ -154,6 +154,23 @@ unexplained or unverified, so treat the affected values with care.
   fetches. Nothing is recalculated from them; the caveat and the tool description say
   that per-share figures are restated.
 
+### Year-on-year changes of more than 3x are flagged
+
+- **Caveat code:** `implausible_change`, attached to the financial summary when a
+  returned period has a flagged figure (`agents/tools/financials.py`). Not attached when
+  the statement basis withholds the figures (HDFC Bank), since they aren't shown.
+- **Rule:** during ingest, each stored period's revenue, net income, total assets, total
+  debt and equity is compared with the same-type period a year earlier (annual with
+  annual, a quarter with the same quarter). More than 3x, or under 1/3, is flagged
+  (`INGEST_PLAUSIBILITY_MAX_FACTOR`, `data/ingestion/plausibility.py`). Skipped: a missing
+  or zero value, no period a year earlier, or a sign flip (a loss turning into a profit
+  has no meaningful multiple).
+- **Why flag, not block:** a change that size is more often a data error (unit slip,
+  restatement, change of accounting basis) than a real one, but real ones happen (an
+  acquisition, a one-off gain). The figure is written; the flag is logged, listed in the
+  ingest summary, and stored in `financial_data.plausibility_flags`, recomputed on every
+  ingest so a corrected figure clears it.
+
 ### EPS restated on inconsistent share bases (HDFC Bank FY2023, FY2024)
 
 - Basic and diluted EPS differ by about 2× in opposite directions in consecutive

@@ -69,6 +69,9 @@ class Settings:
     # A field nulled or changed for more than this share of the universe in one
     # run isn't written (data/ingestion/safeguards.py)
     INGEST_MASS_CHANGE_THRESHOLD: float = float(os.getenv("INGEST_MASS_CHANGE_THRESHOLD", "0.25"))
+    # A level figure (revenue, net income, assets, debt, equity) more than this many
+    # times, or under 1/this, the figure a year earlier is flagged (data/ingestion/plausibility.py)
+    INGEST_PLAUSIBILITY_MAX_FACTOR: float = float(os.getenv("INGEST_PLAUSIBILITY_MAX_FACTOR", "3.0"))
 
     # ── Agent Behaviour ───────────────────────────────────────────────────────
     AGENT_MAX_RETRIES: int = 3        # Retry failed LLM calls up to 3 times

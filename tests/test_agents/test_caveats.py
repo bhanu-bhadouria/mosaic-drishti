@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from agents.tools.caveats import KNOWN_ISSUES, caveats_for, corporate_action_adjusted
+from agents.tools.caveats import (
+    KNOWN_ISSUES,
+    caveats_for,
+    corporate_action_adjusted,
+    implausible_change,
+)
 from agents.tools.financials import _RATIOS, _RAW
 from agents.tools.profile import PROFILE_FIELDS
 
@@ -87,3 +92,16 @@ def test_every_registry_code_is_documented():
 
 def test_registry_codes_are_unique():
     assert len({i.code for i in KNOWN_ISSUES}) == len(KNOWN_ISSUES)
+
+
+def test_implausible_change_names_each_flagged_figure():
+    caveat = implausible_change(
+        [
+            ("FY2026", "revenue", "FY2025", 3.1),
+            ("FY2026", "stockholders_equity", "FY2025", 0.3),
+        ]
+    )
+    assert caveat.code == "implausible_change"
+    assert "revenue for FY2026 is 3.1x the FY2025 figure" in caveat.message
+    assert "shareholders' equity for FY2026 is 0.3x the FY2025 figure" in caveat.message
+    assert f"`{caveat.code}`" in DOC.read_text()

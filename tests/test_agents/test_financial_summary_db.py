@@ -17,6 +17,7 @@ from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT
 from agents.tools.schemas import ToolError
 from data.ingestion.corporate_actions import store_splits
 from data.ingestion.financials_ingestion import store_financials
+from data.ingestion.plausibility import update_plausibility_flags
 from data.ingestion.price_ingestion import store_prices
 from data.ingestion.ratios import update_ratios
 from data.ingestion.stocks import upsert_stock
@@ -62,6 +63,7 @@ def _ingest(session, symbol, info, periods):
     ]
     store_prices(session, stock_id, pd.DataFrame(prices))
     store_financials(session, stock_id, pd.DataFrame(periods))
+    update_plausibility_flags(session, stock_id, symbol)
     update_ratios(session, stock_id)
     return stock_id
 
@@ -271,3 +273,32 @@ def test_inr_statements_have_no_currency_caveat(db_session, tcs):
     result = _financial_summary(db_session, "TCS.NS")
     assert "non_inr_reporting" not in [c.code for c in result.caveats]
     assert result.periods[0].revenue_crore.value is not None
+
+
+def test_a_flagged_jump_gets_the_implausible_change_caveat(db_session):
+    _ingest(
+        db_session,
+        "INFY.NS",
+        INFO,
+        [_period("annual", FY25), _period("annual", FY26, total_debt=310.0)],
+    )
+    result = _financial_summary(db_session, "INFY.NS")
+    (caveat,) = [c for c in result.caveats if c.code == "implausible_change"]
+    assert "total debt for FY2026 is 3.1x the FY2025 figure" in caveat.message
+
+
+def test_no_jump_no_implausible_change_caveat(db_session, tcs):
+    result = _financial_summary(db_session, "TCS.NS")
+    assert "implausible_change" not in [c.code for c in result.caveats]
+
+
+def test_withheld_figures_get_no_implausible_change_caveat(db_session):
+    bank = {**INFO, "sector": "Financial Services"}
+    _ingest(
+        db_session,
+        "HDFCBANK.NS",
+        bank,
+        [_period("annual", FY25), _period("annual", FY26, total_assets=5000.0)],
+    )
+    result = _financial_summary(db_session, "HDFCBANK.NS")
+    assert "implausible_change" not in [c.code for c in result.caveats]

@@ -1,0 +1,87 @@
+"""The plausibility check's pure parts: what counts as a more-than-3x change, and
+which period each one is compared with."""
+
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from data.ingestion.plausibility import LEVEL_FIELDS, find_jumps, is_implausible
+
+FY24, FY25, FY26 = date(2024, 3, 31), date(2025, 3, 31), date(2026, 3, 31)
+D = Decimal
+
+
+def row(period_date, period_type="annual", **values):
+    base = dict.fromkeys(LEVEL_FIELDS, D("100"))
+    return SimpleNamespace(
+        period_type=period_type, period_date=period_date, **{**base, **values}
+    )
+
+
+@pytest.mark.parametrize(
+    ("current", "flagged"),
+    [
+        (D("290"), False),  # 2.9x passes
+        (D("300"), False),  # exactly 3x is not "more than"
+        (D("310"), True),  # 3.1x is flagged
+        (D("34"), False),  # a fall to 0.34x passes
+        (D("32"), True),  # a fall to under 1/3 is flagged
+    ],
+)
+def test_the_three_x_boundary(current, flagged):
+    assert is_implausible(D("100"), current, 3.0) is flagged
+
+
+@pytest.mark.parametrize(
+    ("previous", "current"),
+    [(None, D("500")), (D("100"), None), (D("0"), D("500")), (D("-100"), D("500"))],
+)
+def test_missing_zero_or_sign_flip_is_never_flagged(previous, current):
+    assert is_implausible(previous, current, 3.0) is False
+
+
+def test_two_negative_values_are_compared_by_size():
+    # Two loss years: -10 to -50 is a 5x larger loss
+    assert is_implausible(D("-10"), D("-50"), 3.0) is True
+
+
+def test_a_jump_is_reported_with_the_period_a_year_earlier():
+    jumps = find_jumps([row(FY24), row(FY25), row(FY26, revenue=D("310"))], 3.0)
+    (jump,) = jumps
+    assert (jump.period_date, jump.previous_date, jump.field) == (FY26, FY25, "revenue")
+    assert jump.factor == pytest.approx(3.1)
+    assert "revenue is 3.10x the 2025-03-31 figure" in jump.describe("TCS.NS")
+
+
+def test_a_missing_previous_year_doesnt_crash():
+    # FY2025 is absent, so FY2026 has nothing a year earlier; FY2024 isn't used
+    assert (
+        find_jumps([row(FY24, revenue=D("1")), row(FY26, revenue=D("900"))], 3.0) == []
+    )
+    assert find_jumps([row(FY26)], 3.0) == []
+    assert find_jumps([], 3.0) == []
+
+
+def test_a_quarter_is_compared_with_the_same_quarter_a_year_earlier():
+    q = [
+        row(date(2024, 12, 31), "quarterly"),
+        # The previous quarter, not a year earlier: never compared with Dec 2025
+        row(date(2025, 9, 30), "quarterly", net_income=D("900")),
+        row(date(2025, 12, 31), "quarterly", net_income=D("400")),
+    ]
+    jumps = find_jumps(q, 3.0)
+    assert [(j.period_date, j.previous_date, j.field) for j in jumps] == [
+        (date(2025, 12, 31), date(2024, 12, 31), "net_income")
+    ]
+
+
+def test_annual_and_quarterly_are_never_compared_with_each_other():
+    rows = [row(FY25, "quarterly"), row(FY26, "annual", total_debt=D("1000"))]
+    assert find_jumps(rows, 3.0) == []
+
+
+def test_eps_is_not_a_level_figure():
+    # Per-share figures move with splits and bonus issues; they have their own caveat
+    assert "eps" not in LEVEL_FIELDS

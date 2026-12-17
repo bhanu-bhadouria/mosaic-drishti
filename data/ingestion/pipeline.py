@@ -33,6 +33,7 @@ from data.ingestion.financials_ingestion import (
     validate_financials,
 )
 from data.ingestion.corporate_actions import splits_in, store_splits
+from data.ingestion.plausibility import update_plausibility_flags
 from data.ingestion.price_ingestion import fetch_prices, store_prices, validate_prices
 from data.ingestion.ratios import update_ratios
 from data.ingestion.safeguards import changed_fields, mass_changes, stored_values
@@ -64,6 +65,8 @@ class TickerResult:
     values_dropped: int = 0  # per-share values nulled after a corporate action
     # Fields the mass-change safeguard didn't write for this ticker
     frozen_fields: list[str] = field(default_factory=list)
+    # Level figures that changed more than 3x year on year: flagged, still written
+    implausible: list[str] = field(default_factory=list)
     error: str | None = None
     financials_error: str | None = None
 
@@ -139,6 +142,8 @@ def write_ticker(
         store_splits(s, stock_id, fetched.splits)
         if fetched.financials is not None:
             stored = store_financials(s, stock_id, fetched.financials, frozen)
+        # Always: over every stored period, so a jump against an earlier run counts
+        jumps = update_plausibility_flags(s, stock_id, fetched.symbol)
         # Always: reads stored financials, so earlier runs' figures get today's prices
         update_ratios(s, stock_id)
 
@@ -152,6 +157,7 @@ def write_ticker(
         values_kept=stored.kept,
         values_dropped=stored.dropped,
         frozen_fields=sorted(frozen) if fetched.financials is not None else [],
+        implausible=[j.describe(fetched.symbol) for j in jumps],
         financials_error=fetched.financials_error,
     )
 
@@ -274,6 +280,15 @@ def ingest_all(symbols: list[str] | None = None) -> list[TickerResult]:
     logger.info("Coverage (latest annual period the source reported, this run):")
     for name, n in coverage.items():
         logger.info("  %s: %d/%d stocks have a value", name, n, len(symbols))
+    implausible = [line for r in results for line in r.implausible]
+    if implausible:
+        logger.warning(
+            "%d implausible changes (more than %gx year on year; flagged, still written):",
+            len(implausible),
+            settings.INGEST_PLAUSIBILITY_MAX_FACTOR,
+        )
+        for line in implausible:
+            logger.warning("  %s", line)
     for name, affected in stopped.items():
         logger.error("Not written (mass change): %s for %s", name, ", ".join(affected))
     for r in results:

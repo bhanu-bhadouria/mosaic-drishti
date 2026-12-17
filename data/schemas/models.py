@@ -158,6 +158,10 @@ class FinancialData(Base):
     # Values kept after the source stopped reporting them: {field: the date the
     # source last reported it, "YYYY-MM-DD"}. None if every value is current.
     retained_from: Mapped[dict | None] = mapped_column(JSONB)
+    # Level figures that changed more than 3x year on year (data/ingestion/plausibility.py):
+    # {field: {"previous_period": "YYYY-MM-DD", "previous": "...", "factor": 3.1}}.
+    # Flagged, not blocked; None if nothing is implausible. Recomputed every ingest.
+    plausibility_flags: Mapped[dict | None] = mapped_column(JSONB)
 
     # ── Derived ratios (calculated by us from the raw values above, never fetched) ──
     # Stored because agents read them often; recompute them if a raw value changes.

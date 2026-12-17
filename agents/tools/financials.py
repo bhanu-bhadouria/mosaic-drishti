@@ -19,7 +19,12 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agents.tools.caveats import SECTOR_UNKNOWN, caveats_for, corporate_action_adjusted
+from agents.tools.caveats import (
+    SECTOR_UNKNOWN,
+    caveats_for,
+    corporate_action_adjusted,
+    implausible_change,
+)
 from agents.tools.fiscal import fiscal_label
 from agents.tools.reasons import NOT_RECORDED, NOT_REPORTED, REASON_TEXT
 from agents.tools.statement_basis import SHOW_ALL, StatementBasis, statement_basis
@@ -184,6 +189,24 @@ def _corporate_actions(
     return [(a.date, float(a.split_ratio)) for a in actions]
 
 
+def _flagged_jumps(rows: list[FinancialData]) -> list[tuple[str, str, str, float]]:
+    """Level figures flagged at ingest (data/ingestion/plausibility.py) in the returned
+    periods, newest period first: (period label, field, previous period label, factor)."""
+    out = []
+    for row in rows:
+        for col, flag in (row.plausibility_flags or {}).items():
+            previous = date.fromisoformat(flag["previous_period"])
+            out.append(
+                (
+                    fiscal_label(row.period_type, row.period_date),
+                    col,
+                    fiscal_label(row.period_type, previous),
+                    flag["factor"],
+                )
+            )
+    return out
+
+
 def _financial_summary(
     session: Session, symbol: str, period_type: str = "annual", periods: int = 4
 ) -> FinancialSummary | ToolError:
@@ -235,6 +258,11 @@ def _financial_summary(
     actions = _corporate_actions(session, stock.id, period_type, rows)
     if actions:
         caveats.append(corporate_action_adjusted(actions))
+    jumps = _flagged_jumps(rows)
+    if (
+        jumps and not basis.reason
+    ):  # withheld figures aren't shown, so no caveat about them
+        caveats.append(implausible_change(jumps))
     caveats += caveats_for(
         stock.symbol,
         stock.sector,

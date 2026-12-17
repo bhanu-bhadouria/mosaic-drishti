@@ -432,3 +432,59 @@ def test_eps_restored_for_all_twenty_stocks_is_written(
     results = run(10.0)
     assert all(r.frozen_fields == [] for r in results)
     assert {_eps(db_session, s) for s in symbols} == {Decimal("10.0000")}
+
+
+# ── The plausibility check, end to end ────────────────────────────────────────
+
+
+def _two_years(**fy26):
+    return pd.concat(
+        [
+            _valid_financials(period_date=date(2025, 3, 31)),
+            _valid_financials(**fy26),
+        ],
+        ignore_index=True,
+    )
+
+
+def test_a_three_x_jump_is_flagged_written_and_cleared_when_corrected(
+    db_session, test_sessionmaker, make_prices, caplog
+):
+    symbol = pipeline.get_all_tickers()[0]
+
+    def run(**fy26):
+        fetched = _fetched(symbol, make_prices)
+        fetched.financials = _two_years(**fy26)
+        with (
+            mock.patch.object(pipeline, "SessionLocal", test_sessionmaker),
+            mock.patch.object(pipeline, "fetch_ticker", return_value=fetched),
+            mock.patch.object(pipeline.time, "sleep"),
+        ):
+            return pipeline.ingest_all([symbol])
+
+    def stored_fy26():
+        return db_session.scalars(
+            select(FinancialData)
+            .join(Stock)
+            .where(Stock.symbol == symbol, FinancialData.period_date == FY26)
+            .execution_options(populate_existing=True)
+        ).one()
+
+    with caplog.at_level("WARNING", logger="data.ingestion"):
+        (result,) = run(revenue=3100.0)  # 3.1x FY2025's 1000
+    row = stored_fy26()
+    assert row.revenue == Decimal("3100.00")  # flagged, not blocked
+    assert row.plausibility_flags == {
+        "revenue": {
+            "previous_period": "2025-03-31",
+            "previous": "1000.00",
+            "factor": 3.1,
+        }
+    }
+    assert len(result.implausible) == 1
+    assert "1 implausible changes (more than 3x year on year" in caplog.text
+    assert f"{symbol} annual 2026-03-31: revenue is 3.10x" in caplog.text
+
+    (result,) = run(revenue=1200.0)  # the source corrects it
+    assert stored_fy26().plausibility_flags is None
+    assert result.implausible == []

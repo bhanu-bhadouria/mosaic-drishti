@@ -50,6 +50,35 @@ def corporate_action_adjusted(events: list[tuple[date, float]]) -> Caveat:
     )
 
 
+_LEVEL_FIELD_NAMES = {
+    "revenue": "revenue",
+    "net_income": "net income",
+    "total_assets": "total assets",
+    "total_debt": "total debt",
+    "stockholders_equity": "shareholders' equity",
+}
+
+
+def implausible_change(jumps: list[tuple[str, str, str, float]]) -> Caveat:
+    """For results containing a level figure flagged at ingest for changing more
+    than 3x year on year: (period label, stored field, previous period label,
+    factor), in the order the periods are returned."""
+    described = "; ".join(
+        f"{_LEVEL_FIELD_NAMES.get(field, field)} for {period} is {factor:g}x the "
+        f"{previous} figure"
+        for period, field, previous, factor in jumps
+    )
+    return Caveat(
+        code="implausible_change",
+        message=(
+            f"Unusually large year-on-year change: {described}. A change of more than 3x "
+            "either way is more often a data problem (a unit slip, a restatement, a change "
+            "of accounting basis) than a real one, and it hasn't been checked against the "
+            "annual report. Treat the figure, and anything computed from it, with caution."
+        ),
+    )
+
+
 class KnownIssue(StrictModel):
     """One known data issue and the results it applies to.
 
