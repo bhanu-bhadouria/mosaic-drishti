@@ -187,6 +187,7 @@ Desk research is below. Anything marked *(verify)* gets checked in the spike.
 - yfinance 1.3.0 `.news` for TCS.NS raised "YAHOO! FINANCE IS CURRENTLY DOWN!" on
   2026-12-11 while prices worked; re-run in the spike.
 - Terms verified by Bhanu on (date): yfinance __ · ET __ · Moneycontrol __ · GDELT __ · Marketaux __ · NSE __
+- Labelling guide v1.0 fixed on 2026-12-17, before any labelling (docs/labelling_guide.md)
 - Surprises / things that changed the decision:
   - …
 

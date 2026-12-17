@@ -60,3 +60,5 @@ backups/
 spikes/news_sources/raw/
 # The hand-built reference week is committed (the global *.csv rule above would hide it)
 !spikes/news_sources/reference_week.csv
+# Hand-made sentiment labels are committed (evaluation-only; docs/labelling_guide.md)
+!evals/sentiment/labels.csv
