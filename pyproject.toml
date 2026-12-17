@@ -60,6 +60,11 @@ markers = ["integration: needs the local Postgres test database (run with make t
 # No test may reach the internet; plain `pytest` runs only the fast unit tests
 addopts = "--disable-socket -m 'not integration'"
 
+[tool.ruff]
+# Exploration notebooks put sys.path setup before imports in most cells (E402);
+# they're a record of exploration, not maintained code.
+extend-exclude = ["notebooks"]
+
 [tool.ruff.lint.per-file-ignores]
 # Tracing is switched off before config.settings is imported
 "tests/conftest.py" = ["E402"]
