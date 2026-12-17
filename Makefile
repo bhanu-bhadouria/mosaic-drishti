@@ -3,7 +3,7 @@
 # Run `make help` to see all available commands
 # ─────────────────────────────────────────────────────
 
-.PHONY: help install shell ingest snapshot restore ask eval eval-baseline langfuse-up langfuse-down test test-integration lint clean logs run
+.PHONY: help install shell ingest migrate snapshot restore ask eval eval-baseline langfuse-up langfuse-down test test-integration lint clean logs run
 
 # ── Help ─────────────────────────────────────────────
 help:
@@ -13,6 +13,7 @@ help:
 	@echo "make install   → Install all dependencies"
 	@echo "make shell     → Activate Poetry shell"
 	@echo "make ingest    → Snapshot the database, then ingest (SYMBOLS=\"TCS.NS INFY.NS\" for a subset)"
+	@echo "make migrate   → Snapshot the database, then apply Alembic migrations (upgrade head)"
 	@echo "make snapshot  → Snapshot the database into backups/ (keeps the last 5)"
 	@echo "make restore SNAPSHOT=backups/<file>.dump → Restore a snapshot"
 	@echo "make ask Q=\"...\" → Ask Agent 1 a question (real OpenAI call)"
@@ -42,6 +43,10 @@ shell:
 SYMBOLS ?=
 ingest: snapshot
 	poetry run python -m data.ingestion $(SYMBOLS)
+
+# Same rule as ingest: no snapshot, no migration
+migrate: snapshot
+	poetry run alembic upgrade head
 
 snapshot:
 	scripts/db_snapshot.sh
