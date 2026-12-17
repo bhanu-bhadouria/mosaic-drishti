@@ -517,3 +517,25 @@ def test_equity_turning_negative_is_stored_as_an_equity_sign_change(
         }
     }
     assert "stockholders_equity changed sign" in result.implausible[0]
+
+
+def test_immaterial_debt_isnt_flagged_at_ingest(
+    db_session, test_sessionmaker, make_prices
+):
+    symbol = pipeline.get_all_tickers()[0]
+    fetched = _fetched(symbol, make_prices)
+    # Debt 3.2 -> 25.6 against assets of 1000 (0.32% -> 2.56%): under the 5% floor
+    fetched.financials = pd.concat(
+        [
+            _valid_financials(period_date=date(2025, 3, 31), total_debt=3.2),
+            _valid_financials(total_debt=25.6),
+        ],
+        ignore_index=True,
+    )
+    with (
+        mock.patch.object(pipeline, "SessionLocal", test_sessionmaker),
+        mock.patch.object(pipeline, "fetch_ticker", return_value=fetched),
+        mock.patch.object(pipeline.time, "sleep"),
+    ):
+        (result,) = pipeline.ingest_all([symbol])
+    assert result.implausible == []

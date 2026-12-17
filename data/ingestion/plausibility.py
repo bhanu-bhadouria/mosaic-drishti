@@ -15,6 +15,14 @@ skipped if either value is missing or zero, or the sign flips (a loss year
 turning into a profit has no meaningful multiple). Two negative values (two
 loss years, say) are compared by size.
 
+Debt has a materiality floor: a debt change isn't flagged when the larger of
+the two years' debt is under INGEST_DEBT_MATERIALITY (5%) of that year's total
+assets. A near-debt-free company's debt can triple without it mattering (ITC:
+0.32% -> 2.56% of assets; Maruti: 1.24% -> 0.10%). Only the larger year is
+tested, so a jump from 0.5% to 40% of assets is still flagged. 5% is a judgement
+call, not a measured value. If that year's total assets are missing, the normal
+3x rule applies.
+
 One sign flip is flagged, as its own kind: equity turning negative, or negative
 equity turning positive ("equity sign change"). Net income changing sign is
 ordinary (a loss year), but equity changing sign means accumulated losses wiped
@@ -101,7 +109,21 @@ def is_sign_change(previous: Decimal | None, current: Decimal | None) -> bool:
     return (previous > 0) != (current > 0)
 
 
-def find_jumps(rows: list[FinancialData], max_factor: float) -> list[Jump]:
+def debt_immaterial(previous, current, materiality: float) -> bool:
+    """True if the larger of the two years' debt is under materiality x that same
+    year's total assets. False (check as normal) if either debt or that year's total
+    assets is missing. Only the larger year counts: 0.5% -> 40% of assets is material."""
+    if previous.total_debt is None or current.total_debt is None:
+        return False
+    larger = max(previous, current, key=lambda r: r.total_debt)
+    if larger.total_assets is None or larger.total_assets <= 0:
+        return False
+    return larger.total_debt < Decimal(str(materiality)) * larger.total_assets
+
+
+def find_jumps(
+    rows: list[FinancialData], max_factor: float, debt_materiality: float = 0.0
+) -> list[Jump]:
     """Every level figure that changed implausibly against the same-type period a year earlier."""
     by_type: dict[str, list[FinancialData]] = {}
     for row in rows:
@@ -121,6 +143,10 @@ def find_jumps(rows: list[FinancialData], max_factor: float) -> list[Jump]:
             if previous is None:
                 continue  # no period a year earlier: nothing to compare
             for field in LEVEL_FIELDS:
+                if field == "total_debt" and debt_immaterial(
+                    previous, row, debt_materiality
+                ):
+                    continue
                 old, new = getattr(previous, field), getattr(row, field)
                 if is_implausible(old, new, max_factor):
                     kind = FACTOR
@@ -161,7 +187,11 @@ def update_plausibility_flags(
             .execution_options(populate_existing=True)
         )
     )
-    jumps = find_jumps(rows, settings.INGEST_PLAUSIBILITY_MAX_FACTOR)
+    jumps = find_jumps(
+        rows,
+        settings.INGEST_PLAUSIBILITY_MAX_FACTOR,
+        settings.INGEST_DEBT_MATERIALITY,
+    )
     flags: dict[tuple[str, date], dict] = {}
     for j in jumps:
         flag = {

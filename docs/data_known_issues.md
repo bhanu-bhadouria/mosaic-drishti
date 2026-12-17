@@ -168,6 +168,12 @@ unexplained or unverified, so treat the affected values with care.
   (`INGEST_PLAUSIBILITY_MAX_FACTOR`, `data/ingestion/plausibility.py`). Skipped: a missing
   or zero value, no period a year earlier, or a sign flip (a loss turning into a profit
   has no meaningful multiple).
+- **Debt materiality floor:** a debt change isn't flagged when the larger of the two
+  years' debt is under `INGEST_DEBT_MATERIALITY` (5%) of that year's total assets. ITC
+  (0.32% -> 2.56% of assets, 8.42x) and Maruti (1.24% -> 0.10%, 0.10x) were flagged without
+  it; both were checked against the annual reports. Only the larger year is tested, so a
+  jump from 0.5% to 40% of assets is still flagged; with total assets missing, the 3x
+  rule applies as normal. 5% is a judgement call, not a measured value.
 - **Equity sign change:** the one sign flip that is flagged, as its own kind: equity
   turning negative, or negative equity turning positive. Net income changing sign is an
   ordinary loss year, but equity changing sign means accumulated losses wiped out the
