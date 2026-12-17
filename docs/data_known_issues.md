@@ -171,7 +171,8 @@ unexplained or unverified, so treat the affected values with care.
 - **Debt materiality floor:** a debt change isn't flagged when debt is under
   `INGEST_DEBT_MATERIALITY` (5%) of total assets in both years, each year against its own
   total assets. ITC (0.32% -> 2.56% of assets, 8.42x) and Maruti (1.24% -> 0.10%, 0.10x)
-  were flagged without it; both were checked against the annual reports. One year at or above 5% is enough
+  were flagged without it; both were checked against the annual reports
+  ([evidence](evidence/2026-12-plausibility-flags.md)). One year at or above 5% is enough
   to flag: 0.5% -> 40% of assets is flagged, and so is 10% -> 3% (debt 10 of assets 100
   -> 30 of 1000). With either year's total assets missing, the 3x rule applies as normal.
   5% is a judgement call, not a measured value.
