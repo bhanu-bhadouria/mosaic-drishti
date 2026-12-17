@@ -63,34 +63,58 @@ _LEVEL_FIELD_NAMES = {
 class FlaggedChange(NamedTuple):
     """One figure flagged at ingest (data/ingestion/plausibility.py)."""
 
-    period_label: str  # e.g. "FY2026"
+    period_label: str  # e.g. "FY2026", "Q4 FY2026"
     field: str  # stored field name
     previous_label: str  # the period a year earlier
     kind: str  # "factor" or "equity_sign_change"
     factor: float | None = None  # for "factor"
     now_negative: bool | None = None  # for "equity_sign_change"
+    period_end: date | None = (
+        None  # changes with the same end date, field and kind merge
+    )
 
 
-def _describe(change: FlaggedChange) -> str:
-    name = _LEVEL_FIELD_NAMES.get(change.field, change.field)
-    if change.kind == "equity_sign_change":
-        now, was = (
-            ("negative", "positive")
-            if change.now_negative
-            else ("positive", "negative")
-        )
-        return (
-            f"{name} for {change.period_label} turned {now} "
-            f"(it was {was} in {change.previous_label})"
-        )
-    return f"{name} for {change.period_label} is {change.factor:g}x the {change.previous_label} figure"
+def _and(labels: list[str]) -> str:
+    return (
+        labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
+    )
+
+
+def _sign_words(now_negative: bool | None) -> tuple[str, str]:
+    return ("negative", "positive") if now_negative else ("positive", "negative")
+
+
+def _describe(group: list[FlaggedChange]) -> str:
+    """One entry for changes sharing a field, kind and period end. A group has at
+    most two: the annual and the quarterly period ending the same day (ITC's FY2026
+    and Q4 FY2026 debt, both at 31 Mar 2026)."""
+    first = group[0]
+    name = _LEVEL_FIELD_NAMES.get(first.field, first.field)
+    now, was = _sign_words(first.now_negative)
+    if len(group) == 1:
+        if first.kind == "equity_sign_change":
+            return f"{name} for {first.period_label} turned {now} (it was {was} in {first.previous_label})"
+        return f"{name} for {first.period_label} is {first.factor:g}x the {first.previous_label} figure"
+    labels = _and([c.period_label for c in group])
+    end = f"both ending {first.period_end.day} {first.period_end:%b %Y}"
+    if first.kind == "equity_sign_change":
+        return f"{name} for {labels} ({end}) turned {now} (it was {was} a year earlier)"
+    if len({c.factor for c in group}) == 1:
+        return f"{name} for {labels} ({end}) is {first.factor:g}x the figure a year earlier"
+    each = _and([f"for {c.period_label} is {c.factor:g}x" for c in group])
+    return f"{name} {each} the figure a year earlier ({end})"
 
 
 def implausible_change(changes: list[FlaggedChange]) -> Caveat:
     """For results containing figures flagged at ingest: a level figure more than
-    3x (or under 1/3 of) the year before, or equity changing sign. In the order the
-    periods are returned."""
-    described = "; ".join(_describe(c) for c in changes)
+    3x (or under 1/3 of) the year before, or equity changing sign. Changes with the
+    same field, kind and period end are merged into one entry; order follows the
+    first change of each."""
+    groups: dict[tuple, list[FlaggedChange]] = {}
+    for c in changes:
+        key = (c.field, c.kind, c.period_end or c.period_label)
+        groups.setdefault(key, []).append(c)
+    described = "; ".join(_describe(g) for g in groups.values())
     return Caveat(
         code="implausible_change",
         message=(

@@ -190,12 +190,30 @@ def _corporate_actions(
     return [(a.date, float(a.split_ratio)) for a in actions]
 
 
-def _flagged_jumps(rows: list[FinancialData]) -> list[FlaggedChange]:
-    """Figures flagged at ingest (data/ingestion/plausibility.py) in the returned
-    periods, newest period first."""
+def _flagged_jumps(
+    session: Session, stock_id: int, rows: list[FinancialData]
+) -> list[FlaggedChange]:
+    """Figures flagged at ingest (data/ingestion/plausibility.py) for the returned
+    period ends, newest first. Flags on the other period type with the same end date
+    (ITC's annual FY2026 and quarterly Q4 FY2026 debt, say) are included, so the
+    caveat can merge them into one entry."""
+    ends = [row.period_date for row in rows]
+    returned_type = rows[0].period_type
+    flagged = session.scalars(
+        select(FinancialData).where(
+            FinancialData.stock_id == stock_id,
+            FinancialData.period_date.in_(ends),
+            FinancialData.plausibility_flags.is_not(None),
+        )
+    ).all()
+    # Newest end first; on the same end, the returned period type first
+    flagged = sorted(
+        flagged,
+        key=lambda r: (-r.period_date.toordinal(), r.period_type != returned_type),
+    )
     out = []
-    for row in rows:
-        for col, flag in (row.plausibility_flags or {}).items():
+    for row in flagged:
+        for col, flag in row.plausibility_flags.items():
             previous = date.fromisoformat(flag["previous_period"])
             out.append(
                 FlaggedChange(
@@ -205,6 +223,7 @@ def _flagged_jumps(rows: list[FinancialData]) -> list[FlaggedChange]:
                     kind=flag.get("kind", "factor"),
                     factor=flag.get("factor"),
                     now_negative=flag.get("now_negative"),
+                    period_end=row.period_date,
                 )
             )
     return out
@@ -261,7 +280,7 @@ def _financial_summary(
     actions = _corporate_actions(session, stock.id, period_type, rows)
     if actions:
         caveats.append(corporate_action_adjusted(actions))
-    jumps = _flagged_jumps(rows)
+    jumps = _flagged_jumps(session, stock.id, rows)
     if (
         jumps and not basis.reason
     ):  # withheld figures aren't shown, so no caveat about them

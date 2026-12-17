@@ -159,6 +159,9 @@ unexplained or unverified, so treat the affected values with care.
 - **Caveat code:** `implausible_change`, attached to the financial summary when a
   returned period has a flagged figure (`agents/tools/financials.py`). Not attached when
   the statement basis withholds the figures (HDFC Bank), since they aren't shown.
+  Flags with the same field, kind and period end are merged into one entry, including
+  one from the other period type: ITC's debt is flagged in both the annual FY2026 and
+  the quarterly Q4 FY2026 balance sheet (both 31 Mar 2026), and the caveat says so once.
 - **Rule:** during ingest, each stored period's revenue, net income, total assets, total
   debt and equity is compared with the same-type period a year earlier (annual with
   annual, a quarter with the same quarter). More than 3x, or under 1/3, is flagged

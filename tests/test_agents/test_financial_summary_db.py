@@ -314,3 +314,29 @@ def test_equity_turning_negative_gets_its_own_wording(db_session):
     result = _financial_summary(db_session, "INFY.NS")
     (caveat,) = [c for c in result.caveats if c.code == "implausible_change"]
     assert "shareholders' equity for FY2026 turned negative" in caveat.message
+
+
+def test_annual_and_quarterly_flags_on_the_same_date_are_one_caveat_entry(db_session):
+    # ITC's case: debt jumps 8.42x in both the annual and the quarterly balance sheet
+    _ingest(
+        db_session,
+        "ITC.NS",
+        INFO,
+        [
+            _period("annual", FY25),
+            _period("annual", FY26, total_debt=842.0),
+            _period("quarterly", FY25),
+            _period("quarterly", FY26, total_debt=842.0),
+        ],
+    )
+    for period_type, labels in [
+        ("annual", "FY2026 and Q4 FY2026"),
+        ("quarterly", "Q4 FY2026 and FY2026"),
+    ]:
+        result = _financial_summary(db_session, "ITC.NS", period_type)
+        (caveat,) = [c for c in result.caveats if c.code == "implausible_change"]
+        assert (
+            f"total debt for {labels} (both ending 31 Mar 2026) is 8.42x"
+            in caveat.message
+        )
+        assert caveat.message.count("total debt") == 1

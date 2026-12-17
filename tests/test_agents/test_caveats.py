@@ -134,3 +134,48 @@ def test_implausible_change_describes_an_equity_sign_change(now_negative, text):
     caveat = implausible_change([change])
     assert text in caveat.message
     assert "equity changing sign" in caveat.message
+
+
+MAR26 = date(2026, 3, 31)
+
+
+def debt(label, factor, end=MAR26, field="total_debt", kind="factor"):
+    return FlaggedChange(
+        label, field, "a year earlier", kind, factor=factor, period_end=end
+    )
+
+
+def test_the_same_field_and_end_date_merge_into_one_entry():
+    # ITC: the annual FY2026 and quarterly Q4 FY2026 debt are the same balance sheet
+    message = implausible_change(
+        [debt("FY2026", 8.42), debt("Q4 FY2026", 8.42)]
+    ).message
+    assert (
+        "total debt for FY2026 and Q4 FY2026 (both ending 31 Mar 2026) is 8.42x "
+        "the figure a year earlier" in message
+    )
+    assert message.count("total debt") == 1
+
+
+def test_merged_entries_with_different_factors_show_both():
+    message = implausible_change(
+        [
+            debt("FY2026", 4.5, field="net_income"),
+            debt("Q4 FY2026", 3.2, field="net_income"),
+        ]
+    ).message
+    assert (
+        "net income for FY2026 is 4.5x and for Q4 FY2026 is 3.2x the figure a year "
+        "earlier (both ending 31 Mar 2026)" in message
+    )
+
+
+def test_a_different_field_date_or_kind_is_not_merged():
+    changes = [
+        debt("FY2026", 8.42),
+        debt("FY2026", 3.5, field="revenue"),  # another field
+        debt("FY2025", 5.0, end=date(2025, 3, 31)),  # another date
+    ]
+    message = implausible_change(changes).message
+    assert message.count("; ") == 2  # three entries
+    assert "for FY2026 and" not in message
