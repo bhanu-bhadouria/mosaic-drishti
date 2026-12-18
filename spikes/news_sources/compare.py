@@ -22,7 +22,9 @@ above) against reference_live_day.csv (17 Dec 2026, IST): per feed, subject reca
 mention recall, signed timestamp error (feed time - reference time) and first-seen
 delay (the snapshot that first held the item - reference time). Then, per feed, the
 item turnover per hour, the oldest item in each snapshot, and gaps (snapshot pairs
-with no item in common), to size the polling interval.
+with no item in common), to size the polling interval. If raw/et_sections/ holds
+feeds fetched by fetch_et_sections.py, it also reports which ET section feeds carry
+the reference live day's Economic Times rows.
 
 Run: poetry run python spikes/news_sources/compare.py --live
 """
@@ -729,6 +731,77 @@ def live_reference_section(refs: list[Ref], feeds: dict[str, list[Path]]) -> lis
     return out + details
 
 
+ET_SECTIONS_DIR = RAW_DIR / "et_sections"
+ET_POLLED = "markets-stocks-2146842"  # the one ET feed snapshot_live.py polled
+
+
+def et_sections_section(refs: list[Ref]) -> list[str]:
+    """Which ET section feeds (fetched once by fetch_et_sections.py) hold the 17 Dec ET reference rows."""
+    files = sorted(ET_SECTIONS_DIR.glob("*_*.xml"))
+    errors = sorted(ET_SECTIONS_DIR.glob("*.error.txt"))
+    if not files and not errors:
+        return []
+    stamp = re.split(r"[._]", (files or errors)[0].name.split("_", 1)[1])[0]
+    fetched = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    et_refs = [r for r in refs if r.publisher == "Economic Times"]
+    day_start = LIVE_DAY[0].astimezone(timezone.utc)
+    rows, found = [], {id(r): [] for r in et_refs}
+    reach = 0
+    for p in files:
+        name = p.name.split("_", 1)[0]
+        entries = feedparser.parse(p.read_bytes()).entries
+        times = [dt for dt, _ in (parse_ts(e.get("published")) for e in entries) if dt]
+        oldest, newest = (min(times), max(times)) if times else (None, None)
+        reaches = oldest is not None and oldest <= day_start
+        reach += reaches
+        hits = []
+        for r in et_refs:
+            for e in entries:
+                link, title = e.get("link", ""), e.get("title", "")
+                how = ("url" if norm_url(r.url) and norm_url(link) == norm_url(r.url) else
+                       "headline" if fuzz.ratio(norm_headline(r.headline), norm_headline(title)) >= FUZZ_MIN
+                       and numbers(r.headline) == numbers(title) else "")
+                if how:
+                    dt, _ = parse_ts(e.get("published"))
+                    err = f"{minutes(dt, r.utc):+.1f}" if dt and r.utc else "-"
+                    hits.append(f"line {r.n} by {how} ({err} min)")
+                    found[id(r)].append(name)
+                    break
+        rows.append((name, len(entries), oldest, newest, reaches, hits))
+
+    def fmt(dt):
+        return f"{dt.astimezone(IST):%d %b %H:%M} IST" if dt else "-"
+
+    out = [f"## ET section-feed coverage check ({fetched:%Y-%m-%d})", "",
+           f"Every feed URL on ET's RSS index ({len(files) + len(errors)} feeds) fetched once by "
+           f"fetch_et_sections.py at {fetched:%Y-%m-%d %H:%M}Z (2 s apart, honest User-Agent), checked for the "
+           f"{len(et_refs)} Economic Times rows of {LIVE_REFERENCE.name}: URL first, then headline (same rules as "
+           "above). \"Reaches 17 Dec\" = the feed's oldest item is at or before 17 Dec 00:00 IST; a feed that "
+           "doesn't can no longer show whether it carried a 17 Dec item. Signed error in brackets = feed pubDate "
+           f"- reference time. The live snapshots polled only `{ET_POLLED}`.",
+           "",
+           f"- feeds fetched: {len(files)}; failed: {len(errors)}; reaching back to 17 Dec: {reach}",
+           ""]
+    out += ["| ET reference row | in which section feeds |", "|---|---|"]
+    for r in et_refs:
+        kind = "subject" if r.subject else "mention"
+        out.append(f"| line {r.n} [{kind}] {r.headline[:80]} | {', '.join(found[id(r)]) or 'none'} |")
+    out += ["", "Feeds with a reference row:", ""]
+    hit_rows = [x for x in rows if x[5]]
+    out += ["| feed | items | oldest | newest | reaches 17 Dec | reference rows |", "|---|---|---|---|---|---|"]
+    out += [f"| {n} | {c} | {fmt(o)} | {fmt(w)} | {'yes' if rch else 'no'} | {'; '.join(h)} |"
+            for n, c, o, w, rch, h in hit_rows] or ["| none | | | | | |"]
+    out += ["", f"<details><summary>All {len(rows)} feeds</summary>", "",
+            "| feed | items | oldest pubDate | newest pubDate | reaches 17 Dec | reference rows |",
+            "|---|---|---|---|---|---|"]
+    out += [f"| {n} | {c} | {fmt(o)} | {fmt(w)} | {'yes' if rch else 'no'} | {'; '.join(h) or '-'} |"
+            for n, c, o, w, rch, h in rows]
+    if errors:
+        out += ["", "Failed fetches:"] + [f"- {e.name.split('_', 1)[0]}: "
+                                          f"{e.read_text().strip().splitlines()[-1]}" for e in errors]
+    return out + ["", "</details>", ""]
+
+
 def live_report() -> str:
     out = ["# Live feeds: reference live day and turnover", "",
            f"Generated by compare.py --live at {datetime.now(timezone.utc):%Y-%m-%d %H:%M}Z from {LIVE_DIR.name}/. "
@@ -737,7 +810,9 @@ def live_report() -> str:
         return "\n".join(out + ["No live snapshots yet: run snapshot_live.py."]) + "\n"
     feeds = {d.name: sorted(d.glob("*.xml")) for d in sorted(p for p in LIVE_DIR.iterdir() if p.is_dir())}
     if LIVE_REFERENCE.exists():
-        out += live_reference_section(load_reference(LIVE_REFERENCE), feeds)
+        refs = load_reference(LIVE_REFERENCE)
+        out += live_reference_section(refs, feeds)
+        out += et_sections_section(refs)
     out += ["## Turnover", "",
             "A safe polling interval is shorter than the smallest 'hours of items the feed holds' and the smallest "
             "'oldest age at fetch'. A GAP means the feed rolled over between two snapshots; "
