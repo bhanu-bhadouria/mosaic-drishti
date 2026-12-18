@@ -31,6 +31,7 @@ Run: poetry run python spikes/news_sources/compare.py --live
 
 from __future__ import annotations
 
+import collections
 import csv
 import json
 import re
@@ -920,6 +921,145 @@ def gdelt_gkg_section() -> list[str]:
     return out + [""]
 
 
+OUTLET_SITEMAP_DIR = RAW_DIR / "outlet_sitemaps"
+OUTLET_PUBLISHER = {"business-standard": "Business Standard", "livemint": "Livemint"}
+# Indian domains in GKG's SourceCommonName: a .in domain, "india" in the name, or one of these.
+INDIAN_COM = {"thehindu.com", "thehindubusinessline.com", "hindustantimes.com", "ndtv.com", "indianexpress.com",
+              "news18.com", "firstpost.com", "moneycontrol.com", "financialexpress.com", "deccanherald.com",
+              "theshillongtimes.com", "telanganatoday.com", "newindianexpress.com", "dnaindia.com",
+              "freepressjournal.in", "devdiscourse.com", "lokmattimes.com", "orissapost.com", "livemint.com",
+              "business-standard.com", "thestatesman.com", "tribuneindia.com", "deccanchronicle.com",
+              "siliconindia.com", "autocarindia.com", "thequint.com", "dailypioneer.com", "millenniumpost.in",
+              "greaterkashmir.com", "kashmirobserver.net", "sentinelassam.com", "nagalandpost.com",
+              "assamtribune.com", "thenewsminute.com", "zeebiz.com", "newsdrum.in", "theweek.in", "outlookindia.com",
+              "republicworld.com", "wionews.com", "timesnownews.com", "abplive.com", "indiatimes.com"}
+
+
+# Recorded by hand from the saved sitemap files, printed in the outlet's section.
+OUTLET_NOTES = {
+    "livemint": ["yesterday.xml is a UTC day, not an IST day: per hour, its 17 Dec entries start at 05:50 IST and "
+                 "the file ends at 18 Dec 04:04 IST (UTC midnight = 05:30 IST); 2 stray 15 Dec entries. The miss "
+                 "(Kwality Wall's, published 17 Dec 00:45 IST = 16 Dec 19:15Z) belongs to the previous UTC day's "
+                 "file, which was no longer served as yesterday.xml when fetched (18 Dec 16:00Z). Not a matching "
+                 "failure: no entry in the file mentions Go Zero or Kwality. Polling today.xml through the day "
+                 "would avoid the gap."],
+}
+
+
+def is_indian(domain: str) -> bool:
+    return domain.endswith(".in") or "india" in domain or domain in INDIAN_COM
+
+
+def gdelt_sample_section() -> list[str]:
+    """GKG files sampled every 3 h by fetch_gdelt_gkg.py --sample (zips deleted, counts kept)."""
+    files = sorted(GKG_DIR.glob("sample_counts_*.json"))
+    if not files:
+        return []
+    results = json.loads(files[-1].read_text())
+    ok = [r for r in results if "rows" in r]
+    out = ["### GKG sample: one file every 3 hours across 17 Dec IST", "",
+           f"From {files[-1].name}: 8 slots planned from 16 Dec 18:30Z (00:00 IST), every 3 h; each zip deleted "
+           "after counting. Rule given: if any of the three outlets appears, report it and stop.", "",
+           "| slot (UTC) | IST | rows | with PAGE_TITLE | economictimes | business-standard | livemint |",
+           "|---|---|---|---|---|---|---|"]
+    for r in results:
+        slot = datetime.strptime(r["slot"], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+        if "rows" not in r:
+            out.append(f"| {slot:%d %b %H:%M} | {slot.astimezone(IST):%d %b %H:%M} | failed: {r['error'][:60]} | | | | |")
+            continue
+        o = r["outlets"]
+        out.append(f"| {slot:%d %b %H:%M} | {slot.astimezone(IST):%d %b %H:%M} | {r['rows']} | {r['with_page_title']} | "
+                   f"{o['economictimes']} | {o['business-standard']} | {o['livemint']} |")
+    if len(results) < 8:
+        out += ["", f"**Stopped after {len(results)} of 8 files: an outlet appeared.** Files not fetched: "
+                f"{8 - len(results)}."]
+        rows = [x for r in ok for x in r.get("outlet_rows", [])]
+        out += [f"- outlet rows recorded (URL and title): {len(rows)}"
+                + ("" if rows else " (this run kept counts only, so which articles they were is not known)")]
+        out += [f"  - {x['date']} {x['url']} | {x['title'][:90]}" for x in rows]
+    total = collections.Counter()
+    for r in ok:
+        total.update(r["sources"])
+    indian = [(d, n) for d, n in total.most_common() if is_indian(d)]
+    out += ["", f"Top 15 Indian domains by row count, over the {len(ok)} file(s) read "
+                "(rule: a .in domain, \"india\" in the name, or a listed Indian outlet; `indiatimes.com` covers "
+                "Times of India and Economic Times):", "",
+            "| domain | rows |", "|---|---|"] + [f"| {d} | {n} |" for d, n in indian[:15]]
+    return out + [""]
+
+
+def outlet_sitemap_section(refs: list[Ref]) -> list[str]:
+    """Business Standard and Livemint news sitemaps (fetch_outlet_sitemaps.py) vs their hand-collected rows."""
+    from fetch_et_sitemap import disallowed
+
+    if not OUTLET_SITEMAP_DIR.is_dir():
+        return []
+    start, end = (t.astimezone(timezone.utc) for t in LIVE_DAY)
+    out = ["## Business Standard and Livemint news sitemap check (2026-12-18)", "",
+           "Fetched once by fetch_outlet_sitemaps.py (honest User-Agent, 2 s apart); no article page opened. "
+           "These outlets' reference rows were collected by hand from article pages, so unlike ET this is a fair "
+           "recall test. Matching: URL, then title (same rules as above). Signed error = sitemap publication_date "
+           "- reference time, in minutes.", ""]
+    for outlet, publisher in OUTLET_PUBLISHER.items():
+        robots = sorted(OUTLET_SITEMAP_DIR.glob(f"{outlet}-robots_*.txt"))
+        maps = sorted(p for p in OUTLET_SITEMAP_DIR.glob(f"{outlet}-*_*.xml") if "-index_" not in p.name)
+        out += [f"### {publisher}", ""]
+        if robots:
+            text = robots[-1].read_text(encoding="utf-8", errors="replace")
+            listed = [ln.split(":", 1)[1].strip() for ln in text.splitlines() if ln.lower().startswith("sitemap:")]
+            news = [u for u in listed if re.search(r"news|today|yesterday", u)]
+            blocked = sorted({r for p in maps for r in disallowed(text, urlsplit(_sitemap_url(p, listed)).path)})
+            out += [f"- robots.txt: `User-agent: *` disallows the fetched sitemap paths: "
+                    f"{'**yes: ' + ', '.join(blocked) + '**' if blocked else 'no'}; "
+                    f"{len(listed)} Sitemap lines, news/today/yesterday ones: " + (", ".join(f"`{u}`" for u in news) or "none")]
+        out += [f"- **note:** {n}" for n in OUTLET_NOTES.get(outlet, [])]
+        own = [r for r in refs if r.publisher == publisher]
+        for p in maps:
+            blocks = re.findall(r"<url>(.*?)</url>", p.read_text(encoding="utf-8", errors="replace"), re.S)
+            ents = []
+            for b in blocks:
+                pub = _xml_tag(b, "publication_date")
+                dt, _ = parse_ts(pub)
+                ents.append({"url": _xml_tag(b, "loc"), "title": _xml_tag(b, "title"), "pub": pub, "utc": dt})
+            times = [e["utc"] for e in ents if e["utc"]]
+            tz = sum(re.search(r"(Z|[+-]\d\d:?\d\d)$", e["pub"]) is not None for e in ents if e["pub"])
+            out += [f"- `{p.name}`: {len(ents)} entries; with news:title {sum(bool(e['title']) for e in ents)}; "
+                    f"with publication_date {sum(bool(e['pub']) for e in ents)}, of which with a time zone {tz}; "
+                    f"dated 17 Dec IST {sum(start <= t < end for t in times)}; range "
+                    + (f"{min(times).astimezone(IST):%d %b %H:%M} to {max(times).astimezone(IST):%d %b %H:%M} IST"
+                       if times else "-")]
+            rows, hit_subj, hits = [], 0, 0
+            for r in own:
+                found = None
+                for e in ents:
+                    how = ("url" if norm_url(r.url) and norm_url(e["url"]) == norm_url(r.url) else
+                           "title" if e["title"] and fuzz.ratio(norm_headline(r.headline), norm_headline(e["title"])) >= FUZZ_MIN
+                           and numbers(r.headline) == numbers(e["title"]) else "")
+                    if how:
+                        found = (e, how)
+                        break
+                kind = "subject" if r.subject else "mention"
+                if found:
+                    e, how = found
+                    hits += 1
+                    hit_subj += r.subject
+                    err = f"{minutes(e['utc'], r.utc):+.1f}" if e["utc"] and r.utc else "- (reference time empty)"
+                    rows.append(f"| line {r.n} [{kind}] {r.headline[:60]} | {how} | {e['pub']} | {r.utc_raw or '-'} | {err} |")
+                else:
+                    rows.append(f"| line {r.n} [{kind}] {r.headline[:60]} | **not found** | - | {r.utc_raw or '-'} | - |")
+            out += [f"  - recall vs {publisher} reference rows: subject {hit_subj}/{sum(r.subject for r in own)}, "
+                    f"all {hits}/{len(own)}", "",
+                    "| reference row | how | sitemap publication_date | reference UTC | signed error, min |",
+                    "|---|---|---|---|---|"] + rows + [""]
+    return out
+
+
+def _sitemap_url(p: Path, listed: list[str]) -> str:
+    """The URL a saved sitemap file came from (by its kind in the file name), for the robots check."""
+    kind = p.name.split("_")[0].split("-")[-1]
+    return next((u for u in listed if kind in u), "/sitemap/")
+
+
 def live_report() -> str:
     out = ["# Live feeds: reference live day and turnover", "",
            f"Generated by compare.py --live at {datetime.now(timezone.utc):%Y-%m-%d %H:%M}Z from {LIVE_DIR.name}/. "
@@ -933,6 +1073,9 @@ def live_report() -> str:
         out += et_sections_section(refs)
         out += et_sitemap_section(refs)
     out += gdelt_gkg_section()
+    out += gdelt_sample_section()
+    if LIVE_REFERENCE.exists():
+        out += outlet_sitemap_section(load_reference(LIVE_REFERENCE))
     out += ["## Turnover", "",
             "A safe polling interval is shorter than the smallest 'hours of items the feed holds' and the smallest "
             "'oldest age at fetch'. A GAP means the feed rolled over between two snapshots; "
