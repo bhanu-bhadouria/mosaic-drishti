@@ -802,6 +802,124 @@ def et_sections_section(refs: list[Ref]) -> list[str]:
     return out + ["", "</details>", ""]
 
 
+ET_SITEMAP_DIR = RAW_DIR / "et_sitemap"
+GKG_DIR = RAW_DIR / "gdelt_gkg"
+INDIAN_OUTLETS = ["economictimes", "business-standard", "livemint"]
+
+
+def _xml_tag(block: str, name: str) -> str:
+    m = re.search(rf"<(?:\w+:)?{name}>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</(?:\w+:)?{name}>", block, re.S)
+    return m.group(1).strip() if m else ""
+
+
+def et_sitemap_section(refs: list[Ref]) -> list[str]:
+    """ET news sitemap(s) fetched once by fetch_et_sitemap.py: fields present, recall, signed error."""
+    from fetch_et_sitemap import NEWS_PATH, disallowed
+
+    robots = sorted(ET_SITEMAP_DIR.glob("robots_*.txt"))
+    maps = sorted(p for p in ET_SITEMAP_DIR.glob("*_*.xml") if not p.name.startswith("index_"))
+    if not robots and not maps:
+        return []
+    out = ["## ET news sitemap check (2026-12-18)", "",
+           "Fetched once by fetch_et_sitemap.py (honest User-Agent, 2 s apart); no article page opened. "
+           "Matched against the Economic Times rows of the reference live day (URL, then title; same rules as "
+           "above). Signed error = sitemap time - reference time, in minutes.", "",
+           "**Not independent:** the reference's Economic Times rows were found with fetch_et_reference.py, which "
+           "reads this same news sitemap (title/URL match; include/exclude decided by hand), and their reference "
+           "times come from the article pages' JSON-LD. So recall here is 4/4 by construction, and agreement with "
+           "the reference shows only that the sitemap's publication_date equals the page's datePublished. A fair "
+           "recall test of the sitemap needs ET rows collected another way (e.g. ET's stock pages by hand).", ""]
+    if robots:
+        text = robots[-1].read_text(encoding="utf-8", errors="replace")
+        sitemaps = sorted({ln.split(":", 1)[1].strip() for ln in text.splitlines() if ln.lower().startswith("sitemap:")})
+        rules = [ln.strip() for ln in text.splitlines() if ln.lower().startswith("disallow") and "sitemap" in ln.lower()]
+        blocked = disallowed(text, NEWS_PATH + "sitemap-index.xml")
+        out += [f"robots.txt ({robots[-1].name}):",
+                f"- news sitemap path `{NEWS_PATH}` disallowed for `User-agent: *`: "
+                f"{'**yes: ' + ', '.join(blocked) + '**' if blocked else 'no'}",
+                "- Disallow rules naming sitemaps: " + ("; ".join(f"`{r}`" for r in sorted(set(rules))) or "none"),
+                "- Sitemap lines: " + ", ".join(f"`{x}`" for x in sitemaps), ""]
+    et_refs = [r for r in refs if r.publisher == "Economic Times"]
+    start, end = (t.astimezone(timezone.utc) for t in LIVE_DAY)
+    out += ["| sitemap file | entries | with news:title | with news:publication_date | ... with a time zone | "
+            "dated 17 Dec IST | ET reference rows found |", "|---|---|---|---|---|---|---|"]
+    found_rows = []
+    for p in maps:
+        blocks = re.findall(r"<url>(.*?)</url>", p.read_text(encoding="utf-8", errors="replace"), re.S)
+        ents = []
+        for b in blocks:
+            pub = _xml_tag(b, "publication_date")
+            when = pub or _xml_tag(b, "lastmod")
+            dt, status = parse_ts(when)
+            ents.append({"url": _xml_tag(b, "loc"), "title": _xml_tag(b, "title"), "pub": pub,
+                         "when": when, "utc": dt, "status": status, "basis": "publication_date" if pub else "lastmod"})
+        titled = sum(bool(e["title"]) for e in ents)
+        pubs = [e for e in ents if e["pub"]]
+        tz = sum(re.search(r"(Z|[+-]\d\d:?\d\d)$", e["pub"]) is not None for e in pubs)
+        on_day = sum(e["utc"] is not None and start <= e["utc"] < end for e in ents)
+        hits = 0
+        for r in et_refs:
+            for e in ents:
+                how = ("url" if norm_url(r.url) and norm_url(e["url"]) == norm_url(r.url) else
+                       "title" if e["title"] and fuzz.ratio(norm_headline(r.headline), norm_headline(e["title"])) >= FUZZ_MIN
+                       and numbers(r.headline) == numbers(e["title"]) else "")
+                if how:
+                    hits += 1
+                    err = f"{minutes(e['utc'], r.utc):+.1f}" if e["utc"] and r.utc else "-"
+                    found_rows.append(f"| {p.name.split('_')[0]} | line {r.n} [{'subject' if r.subject else 'mention'}] "
+                                      f"{r.headline[:60]} | {how} | {e['basis']} {e['when']} | {r.utc_raw or '-'} | {err} |")
+                    break
+        out.append(f"| {p.name} | {len(ents)} | {titled} | {len(pubs)} | {tz} | {on_day} | {hits}/{len(et_refs)} |")
+    out += ["", "| file | reference row | how | sitemap time | reference UTC | signed error, min |",
+            "|---|---|---|---|---|---|"] + (found_rows or ["| none | | | | | |"])
+    return out + [""]
+
+
+def gdelt_gkg_section() -> list[str]:
+    """One GDELT GKG 2.x file (fetch_gdelt_gkg.py): size, page titles, Indian outlets; HEAD sizes for the day."""
+    import io
+    import zipfile
+    from urllib.parse import urlsplit as _split
+
+    zips = sorted(GKG_DIR.glob("*.gkg.csv.zip"))
+    sizes = sorted(GKG_DIR.glob("sizes_*.tsv"))
+    if not zips:
+        return []
+    zp = zips[0]
+    csv.field_size_limit(sys.maxsize)
+    with zipfile.ZipFile(zp) as z:
+        inner = z.namelist()[0]
+        unzipped = z.getinfo(inner).file_size
+        rows = list(csv.reader(io.TextIOWrapper(z.open(inner), encoding="utf-8", errors="replace"),
+                               delimiter="\t", quoting=csv.QUOTE_NONE))
+    titled = sum(len(r) > 26 and "<PAGE_TITLE>" in r[26] for r in rows)
+    per_outlet = {d: sum(d in r[3].lower() or d in _split(r[4]).netloc.lower() for r in rows if len(r) > 4)
+                  for d in INDIAN_OUTLETS}
+    slot = zp.name.split(".")[0]
+    out = ["## GDELT bulk GKG check (2026-12-18)", "",
+           "GDELT 2.x GKG 15-minute files from data.gdeltproject.org (bulk downloads, not the DOC API), fetched by "
+           "fetch_gdelt_gkg.py. Columns as in the GKG 2.1 codebook: 3 = SourceCommonName, 4 = DocumentIdentifier "
+           "(URL), 26 = Extras XML.", "",
+           f"- file: `{zp.name}` (slot {slot[:8]} {slot[8:10]}:{slot[10:12]}Z = "
+           f"{datetime.strptime(slot, '%Y%m%d%H%M%S').replace(tzinfo=timezone.utc).astimezone(IST):%H:%M} IST); "
+           f"{zp.stat().st_size / 1e6:.2f} MB zipped, {unzipped / 1e6:.2f} MB unzipped",
+           f"- rows: {len(rows)}; with `<PAGE_TITLE>` in Extras: {titled}",
+           "- rows from the three outlets (SourceCommonName or URL host): "
+           + ", ".join(f"{d} {n}" for d, n in per_outlet.items()),
+           f"- distinct sources in the file: {len({r[3].lower() for r in rows if len(r) > 3})}"]
+    if sizes:
+        lines = sizes[-1].read_text().splitlines()[1:]
+        ok = [int(b) for _, st, b in (ln.split("\t") for ln in lines) if st == "200" and b]
+        bad = [ln.split("\t")[0] for ln in lines if ln.split("\t")[1] != "200"]
+        est = sum(ok) + (statistics.mean(ok) * len(bad) if ok else 0)
+        out += [f"- full 17 Dec IST day (16 Dec 18:30Z to 17 Dec 18:30Z): {len(lines)} files; HEAD (no download) "
+                f"answered for {len(ok)}, total {sum(ok) / 1e6:.1f} MB zipped (each {min(ok) / 1e6:.2f} to "
+                f"{max(ok) / 1e6:.2f} MB); not answered: {', '.join(bad) or 'none'}",
+                f"- estimate for all {len(lines)} files: ~{est / 1e6:.0f} MB zipped, ~{est * unzipped / zp.stat().st_size / 1e9:.1f} GB "
+                "unzipped (at this file's ratio). **Not downloaded: stopped here for a decision.**"]
+    return out + [""]
+
+
 def live_report() -> str:
     out = ["# Live feeds: reference live day and turnover", "",
            f"Generated by compare.py --live at {datetime.now(timezone.utc):%Y-%m-%d %H:%M}Z from {LIVE_DIR.name}/. "
@@ -813,6 +931,8 @@ def live_report() -> str:
         refs = load_reference(LIVE_REFERENCE)
         out += live_reference_section(refs, feeds)
         out += et_sections_section(refs)
+        out += et_sitemap_section(refs)
+    out += gdelt_gkg_section()
     out += ["## Turnover", "",
             "A safe polling interval is shorter than the smallest 'hours of items the feed holds' and the smallest "
             "'oldest age at fetch'. A GAP means the feed rolled over between two snapshots; "
