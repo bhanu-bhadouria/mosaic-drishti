@@ -1,9 +1,12 @@
-"""Collect Economic Times candidates for the reference week (23-29 Nov 2026).
+"""Collect Economic Times candidates for a reference window (START-END below).
+
+Currently set to the reference live day, 17 Dec 2026. The reference week used
+START, END = date(2026, 11, 23), date(2026, 11, 29) (output: et_candidates.tsv).
 
 How it works:
   1. Read ET's news sitemap index (listed in ET's robots.txt) and follow the
-     sitemaps that cover Nov 2026 (it follows nested indexes up to 3 levels).
-  2. Keep sitemap entries published 23-29 Nov (IST) whose title or URL names one of the companies.
+     sitemaps that cover START's month (it follows nested indexes up to 3 levels).
+  2. Keep sitemap entries published START-END (IST) whose title or URL names one of the companies.
   3. Open each matching article and copy the headline, the date line exactly as shown,
      and the structured publish/modify times as a cross-check.
 
@@ -11,7 +14,7 @@ It does NOT decide included/excluded. That stays a reviewer's call.
 
 Run (requests and beautifulsoup4 are in the project's Poetry env; bs4 is in the dev group):
   poetry install --with dev
-  poetry run python spikes/news_sources/fetch_et_reference.py > spikes/news_sources/et_candidates.tsv
+  poetry run python spikes/news_sources/fetch_et_reference.py > spikes/news_sources/et_candidates_live_day.tsv
 
 Note: the committed et_candidates.tsv (2026-12-15) was collected while this script still
 sent a Chrome User-Agent string. It now sends the spike's honest User-Agent and has not
@@ -33,7 +36,7 @@ from datetime import date, datetime, timedelta, timezone
 import requests
 from bs4 import BeautifulSoup
 
-START, END = date(2026, 11, 23), date(2026, 11, 29)
+START, END = date(2026, 12, 17), date(2026, 12, 17)  # reference live day
 IST = timezone(timedelta(hours=5, minutes=30))
 BASE = "https://economictimes.indiatimes.com"
 INDEX = BASE + "/etstatic/sitemaps/et/news/sitemap-index.xml"
@@ -45,8 +48,9 @@ STOCKS = {
     "HINDUNILVR": re.compile(r"Hindustan Unilever|\bHUL\b", re.I),
 }
 
-# A child sitemap is followed if its address or lastmod points at Nov 2026.
-NOV_RE = re.compile(r"2026[-_/]?(11|nov)|(11|nov)[a-z]*[-_/]?2026", re.I)
+# A child sitemap is followed if its address or lastmod points at START's month.
+_MM, _MON, _YYYY = f"{START.month:02d}", START.strftime("%b").lower(), START.year
+MONTH_RE = re.compile(rf"{_YYYY}[-_/]?({_MM}|{_MON})|({_MM}|{_MON})[a-z]*[-_/]?{_YYYY}", re.I)
 
 DATE_SELECTORS = [".jsdtTime", "time", ".publish_on", "[class*='publish']", "[class*='date']"]
 DATE_RE = re.compile(
@@ -88,7 +92,7 @@ def in_window(dt) -> bool:
 
 
 def collect_entries(url: str, depth: int = 0) -> list[dict]:
-    """Return url entries from a sitemap, following nested indexes that point at Nov 2026."""
+    """Return url entries from a sitemap, following nested indexes that point at START's month."""
     seen_maps.append(url)
     try:
         xml = get_text(url)
@@ -99,7 +103,7 @@ def collect_entries(url: str, depth: int = 0) -> list[dict]:
         out = []
         for block in re.findall(r"<sitemap>(.*?)</sitemap>", xml, re.S):
             loc, lastmod = tag(block, "loc"), tag(block, "lastmod")
-            if NOV_RE.search(loc) or NOV_RE.search(lastmod):
+            if MONTH_RE.search(loc) or MONTH_RE.search(lastmod):
                 out += collect_entries(loc, depth + 1)
         if not out:  # nothing matched: record what the index offers, for diagnosis
             seen_maps.extend("  child: " + tag(b, "loc") + "  lastmod=" + tag(b, "lastmod")

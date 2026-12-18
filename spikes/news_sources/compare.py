@@ -16,9 +16,13 @@ the "compare.py tag handling" table in reference_week_rules.md.
 
 Run: poetry run python spikes/news_sources/compare.py
 
-Live mode (no reference, no network): reads raw/live/<source>/*.xml written by
-snapshot_live.py and writes live_report.md with, per feed, the item turnover
-per hour and the oldest item in each snapshot, to size the polling interval.
+Live mode (no network): reads raw/live/<source>/*.xml written by snapshot_live.py
+and writes live_report.md. Every item seen in any snapshot is matched (same rules as
+above) against reference_live_day.csv (17 Dec 2026, IST): per feed, subject recall,
+mention recall, signed timestamp error (feed time - reference time) and first-seen
+delay (the snapshot that first held the item - reference time). Then, per feed, the
+item turnover per hour, the oldest item in each snapshot, and gaps (snapshot pairs
+with no item in common), to size the polling interval.
 
 Run: poetry run python spikes/news_sources/compare.py --live
 """
@@ -113,9 +117,9 @@ def split_notes(notes: str) -> tuple[set[str], list[str]]:
     return tags, [p for p in parts if p not in KNOWN_TAGS]
 
 
-def load_reference() -> list[Ref]:
+def load_reference(path: Path = REFERENCE) -> list[Ref]:
     refs = []
-    with REFERENCE.open(newline="", encoding="utf-8") as f:
+    with path.open(newline="", encoding="utf-8") as f:
         for i, row in enumerate(csv.DictReader(f), start=2):
             tags, free = split_notes(row["notes"])
             utc_raw = row["published_at_utc"].strip()
@@ -556,7 +560,8 @@ def read_snapshot(p: Path) -> Snapshot:
 
 def live_feed_section(source: str, files: list[Path], errors: int) -> list[str]:
     snaps = [read_snapshot(p) for p in files]
-    out = [f"## {source}", "", f"- snapshots: {len(snaps)}; failed fetches: {errors}"]
+    out = [f"### {source}", "", f"- snapshots: {len(snaps)}; failed fetches: {errors}"]
+    out += [f"- **note:** {n}" for n in LIVE_NOTES.get(source, [])]
     if not snaps:
         return out + [""]
     out += ["", "| fetched (UTC) | items | oldest item (raw) | oldest age at fetch, h | new since previous | "
@@ -596,18 +601,150 @@ def live_feed_section(source: str, files: list[Path], errors: int) -> list[str]:
     return out
 
 
+# Run notes recorded by hand from the snapshot tables, printed in the feed's turnover section.
+LIVE_NOTES = {
+    "nse_rss": ["The feed holds only the current IST day: 1318 items at 2026-12-16 18:20Z, then 3 items, all "
+                "17 Dec, at 20:20Z; 1173 items at 2026-12-17 17:25Z, then 0 at 19:25Z (00:55 IST). So every "
+                "GAP here is the midnight-IST reset, not a rollover. Filings broadcast between the last "
+                "snapshot before midnight IST (17 Dec: 17:25Z = 22:55 IST) and midnight are never seen at a "
+                "2 h interval. The reference live day has no filing after 22:55 IST (latest 22:23:24)."],
+}
+LIVE_REFERENCE = HERE / "reference_live_day.csv"
+LIVE_DAY = (datetime(2026, 12, 17, tzinfo=IST), datetime(2026, 12, 18, tzinfo=IST))  # IST day
+LIVE_PUBLISHER = {"rss_et": "Economic Times", "rss_bs": "Business Standard", "nse_rss": "NSE"}
+
+
+def feed_entries(files: list[Path]) -> list[tuple[str, str]]:
+    """(link, title) of every entry in every snapshot, before the alias filter."""
+    out = []
+    for p in files:
+        out += [(e.get("link", ""), e.get("title", "")) for e in feedparser.parse(p.read_bytes()).entries]
+    return out
+
+
+def in_feed_unnamed(r: Ref, entries: list[tuple[str, str]]) -> bool:
+    """True if the reference row is in the feed (URL, else headline as in match()) at all."""
+    if norm_url(r.url) and any(norm_url(link) == norm_url(r.url) for link, _ in entries):
+        return True
+    return any(fuzz.ratio(norm_headline(r.headline), norm_headline(t)) >= FUZZ_MIN
+               and numbers(r.headline) == numbers(t) for _, t in entries)
+
+
+def live_fetch(source: str, files: list[Path]) -> Fetch:
+    """Every item from every snapshot, once per (stock, url), with the first snapshot that held it."""
+    f = Fetch(source)
+    first: dict[tuple[str, str], Item] = {}
+    for p in files:  # sorted: oldest snapshot first
+        fetched = datetime.strptime(p.name.split(".")[0], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        snap = Fetch(source)
+        LOADERS[source](snap, source, p)
+        for it in snap.items:
+            k = (it.stock, norm_url(it.url) or norm_headline(it.headline))
+            if k not in first:
+                it.extra_utc["first_seen"] = fetched
+                first[k] = it
+        f.files.append(p.name)
+    f.items = list(first.values())
+    return f
+
+
+def gaps_in_day(files: list[Path]) -> tuple[int, int]:
+    """(snapshot pairs overlapping the live day, of which with no item in common)."""
+    snaps = [read_snapshot(p) for p in files]
+    start, end = (t.astimezone(timezone.utc) for t in LIVE_DAY)
+    pairs = [(a, b) for a, b in zip(snaps, snaps[1:]) if b.fetched > start and a.fetched < end]
+    return len(pairs), sum(not set(a.keys) & set(b.keys) for a, b in pairs)
+
+
+def live_reference_section(refs: list[Ref], feeds: dict[str, list[Path]]) -> list[str]:
+    subj = [r for r in refs if r.subject]
+    out = ["## Reference live day: recall and timestamp error", "",
+           f"Reference: {LIVE_REFERENCE.name}, 17 Dec 2026 (IST day), {len(refs)} rows, {len(subj)} subject rows. "
+           "Recall is against the whole reference (every outlet), as in coverage_report.md; "
+           "\"own outlet\" counts only reference rows from the feed's publisher. "
+           f"With {len(subj)} subject rows these are counts, not rates to generalise from.",
+           "",
+           "- per stock (all / subject): " + ", ".join(
+               f"{s} {sum(r.stock == s for r in refs)}/{sum(r.stock == s for r in subj)}" for s in STOCKS),
+           "- per publisher (all / subject): " + ", ".join(
+               f"{p} {sum(r.publisher == p for r in refs)}/{sum(r.publisher == p for r in subj)}"
+               for p in sorted({r.publisher for r in refs})),
+           "",
+           "Signed error = feed time - reference time (min); negative = the feed claims an earlier time. "
+           "First-seen delay = the first snapshot holding the item - reference time (min): our own clock, "
+           "so it includes the 2 h polling interval.",
+           "",
+           "| feed | subject recall | mention recall | own outlet: subject / all | signed error, min | "
+           "first-seen delay, min | gaps on 17 Dec |",
+           "|---|---|---|---|---|---|---|"]
+    details = []
+    carried: dict[str, tuple[int, int]] = {}
+    for source, files in feeds.items():
+        f = live_fetch(source, files)
+        ms = match(refs, f.items)
+        own = [r for r in refs if r.publisher == LIVE_PUBLISHER.get(source)]
+        own_m = [m for m in ms if m.ref.publisher == LIVE_PUBLISHER.get(source)]
+        timed = [m for m in ms if m.ref.timed]
+        errs = [minutes(m.item.utc, m.ref.utc) for m in timed if m.item.utc]
+        seen = [minutes(m.item.extra_utc["first_seen"], m.ref.utc) for m in timed]
+        pairs, gaps = gaps_in_day(files)
+
+        def stat(xs):
+            return f"median {statistics.median(xs):+.0f} ({min(xs):+.0f} to {max(xs):+.0f}), n={len(xs)}" if xs else "n=0"
+
+        out.append(f"| {source} | {pct(sum(m.ref.subject for m in ms), len(subj))} | {pct(len(ms), len(refs))} | "
+                   f"{sum(m.ref.subject for m in own_m)}/{sum(r.subject for r in own)} / {len(own_m)}/{len(own)} | "
+                   f"{stat(errs)} | {stat(seen)} | {gaps} of {pairs} pairs |")
+        details += [f"### {source}", "",
+                    f"- snapshots read: {len(files)}; distinct items naming a stock: {len(f.items)}; "
+                    f"NAIVE timestamps: {sum(i.status == 'NAIVE' for i in f.items)} (never converted)",
+                    f"- matched: {len(ms)} ({sum(m.how == 'url' for m in ms)} by URL, "
+                    f"{sum(m.how != 'url' for m in ms)} by headline)",
+                    "", "Signed timestamp error (matched rows the tag table allows):"] + timestamp_section(ms)
+        details += ["", "First-seen delay:"] + timestamp_section(ms, "first_seen")[:2]
+        details += ["", f"- rows removed from the timestamp error, by tag: {removed_counts(ms)}"]
+        if ms:
+            details += ["", "| stock | publisher | headline | how | ref UTC | feed raw ts | first seen (UTC) | "
+                            "error min | delay min |", "|---|---|---|---|---|---|---|---|---|"]
+            for m in sorted(ms, key=lambda m: (m.ref.stock, m.ref.n)):
+                e = f"{minutes(m.item.utc, m.ref.utc):+.1f}" if (m.item.utc and m.ref.utc) else "-"
+                fs = m.item.extra_utc["first_seen"]
+                d = f"{minutes(fs, m.ref.utc):+.0f}" if m.ref.utc else "-"
+                details.append(f"| {m.ref.stock} | {m.ref.publisher} | {m.ref.headline[:70]} | {m.how} | "
+                               f"{m.ref.utc_raw or '-'} | {m.item.raw_ts} | {fs:%Y-%m-%d %H:%M} | {e} | {d} |")
+        matched = {id(m.ref) for m in ms}
+        un = [r for r in own if id(r) not in matched]
+        entries = feed_entries(files) if source != "nse_rss" else []
+        in_feed = [r for r in un if entries and in_feed_unnamed(r, entries)]
+        details += ["", f"Own-outlet reference rows not matched: {len(un)}; of these, in the feed but the "
+                        f"headline doesn't name the stock (dropped by the alias filter): {len(in_feed)}"]
+        details += [f"- [{'subject' if r.subject else 'mention'}] {r.stock} | {r.headline[:90]} (line {r.n})"
+                    f"{' **in feed, stock not named in headline**' if r in in_feed else ' not in any snapshot'}"
+                    for r in sorted(un, key=lambda r: (not r.subject, r.stock, r.n))] or ["- none"]
+        carried[source] = (len(in_feed), len(un))
+        details.append("")
+    out += ["", "Own-outlet rows not matched but present in the feed with no stock named in the headline: "
+            + ", ".join(f"{s} {a} of {b}" for s, (a, b) in carried.items()) + ".",
+            "", "Not polled live (no feed): Livemint.", ""]
+    return out + details
+
+
 def live_report() -> str:
-    out = ["# Live feed turnover", "",
+    out = ["# Live feeds: reference live day and turnover", "",
            f"Generated by compare.py --live at {datetime.now(timezone.utc):%Y-%m-%d %H:%M}Z from {LIVE_DIR.name}/. "
-           "Fetch times come from our own UTC clock (the file names). Item identity = guid, else link.",
-           "A safe polling interval is shorter than the smallest 'hours of items the feed holds' and the smallest "
-           "'oldest age at fetch'. A GAP means the feed rolled over between two snapshots; "
-           "after a GAP the new-per-hour figure is only a lower bound.", ""]
+           "Fetch times come from our own UTC clock (the file names). Item identity = guid, else link.", ""]
     if not LIVE_DIR.is_dir():
         return "\n".join(out + ["No live snapshots yet: run snapshot_live.py."]) + "\n"
-    for d in sorted(p for p in LIVE_DIR.iterdir() if p.is_dir()):
-        files = sorted(d.glob("*.xml"))
-        out += live_feed_section(d.name, files, len(list(d.glob("*.error.txt"))))
+    feeds = {d.name: sorted(d.glob("*.xml")) for d in sorted(p for p in LIVE_DIR.iterdir() if p.is_dir())}
+    if LIVE_REFERENCE.exists():
+        out += live_reference_section(load_reference(LIVE_REFERENCE), feeds)
+    out += ["## Turnover", "",
+            "A safe polling interval is shorter than the smallest 'hours of items the feed holds' and the smallest "
+            "'oldest age at fetch'. A GAP means the feed rolled over between two snapshots; "
+            "after a GAP the new-per-hour figure is only a lower bound.", ""]
+    for name, files in feeds.items():
+        d = LIVE_DIR / name
+        out += live_feed_section(name, files, len(list(d.glob("*.error.txt"))))
     return "\n".join(out) + "\n"
 
 

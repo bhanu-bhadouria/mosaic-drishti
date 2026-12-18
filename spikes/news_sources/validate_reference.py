@@ -9,9 +9,11 @@ with the hand-entered published_at_utc. Also checks every row falls inside the f
 window (IST days), and that a filing broadcast after 22:55 IST on the live day says so
 in its notes.
 
-Rows tagged `published from metadata` (UTC comes from JSON-LD, not the visible time)
-or `relative only` (no exact time shown) can't be recomputed from shown_time; they're
-listed separately, not counted as disagreements.
+Rows tagged `published from metadata` are recomputed from the "datePublished <time>"
+in their notes (the page shows only an Updated time). Rows tagged `relative only` (no
+exact time shown, published_at_utc empty) can't be recomputed; they're listed
+separately, not counted as disagreements. A row may have an empty url if its notes
+say "url not recorded".
 
 Run from the repo root (exit 1 if any problem or disagreement):
     poetry run python spikes/news_sources/validate_reference.py            # both files
@@ -46,7 +48,7 @@ TAGS = {
     "shared subject",
     "published from metadata",
 }
-NOT_RECOMPUTABLE = {"published from metadata", "relative only"}
+_DATE_PUBLISHED = re.compile(r"datePublished\s+(\S+?)(?:,|;|$)")
 LATE_FILING = time(22, 55)
 
 # Window (IST days, end exclusive) and publishers per reference file
@@ -141,12 +143,18 @@ def validate(name: str) -> bool:
             problems.append((line, f"is_filing {d['is_filing']!r}"))
         elif (d["publisher"] == "NSE") != (d["is_filing"] == "true"):
             problems.append((line, "is_filing should be true exactly for NSE rows"))
-        if not d["url"].startswith("https://"):
-            problems.append((line, "url is not https"))
-
         tags, tag_problems = split_notes(d["notes"])
         problems += [(line, p) for p in tag_problems]
-        if d["shown_tz"] == "none shown" and "tz assumed IST" not in tags:
+        if not d["url"]:
+            if "url not recorded" not in d["notes"]:
+                problems.append((line, "url empty without 'url not recorded' in notes"))
+        elif not d["url"].startswith("https://"):
+            problems.append((line, "url is not https"))
+        if (
+            d["shown_tz"] == "none shown"
+            and "tz assumed IST" not in tags
+            and "relative only" not in tags  # nothing to convert
+        ):
             problems.append(
                 (line, "shown_tz 'none shown' without the 'tz assumed IST' tag")
             )
@@ -173,21 +181,31 @@ def validate(name: str) -> bool:
                 (line, f"outside the window ({mine.astimezone(IST):%d %b %H:%M} IST)")
             )
 
-        no_recompute = sorted(NOT_RECOMPUTABLE & set(tags))
-        if no_recompute:
-            skipped.append((line, d["stock"], ", ".join(no_recompute)))
+        if "relative only" in tags:
+            skipped.append((line, d["stock"], "relative only"))
             continue
-        shown = parse_shown(d["shown_time"])
-        if shown is None:
-            problems.append((line, f"can't parse shown_time {d['shown_time']!r}"))
-            continue
-        computed = shown.replace(tzinfo=IST).astimezone(timezone.utc)
+        if "published from metadata" in tags:
+            m = _DATE_PUBLISHED.search(d["notes"])
+            if not m:
+                problems.append(
+                    (line, "published from metadata, but no datePublished in notes")
+                )
+                continue
+            basis = f"datePublished {m.group(1)}"
+            computed = datetime.fromisoformat(m.group(1)).astimezone(timezone.utc)
+        else:
+            shown = parse_shown(d["shown_time"])
+            if shown is None:
+                problems.append((line, f"can't parse shown_time {d['shown_time']!r}"))
+                continue
+            basis = f"shown {d['shown_time']!r}"
+            computed = shown.replace(tzinfo=IST).astimezone(timezone.utc)
         if mine is not None and computed != mine:
             disagree.append(
                 (
                     line,
                     d["stock"],
-                    d["shown_time"],
+                    basis,
                     f"{computed:%Y-%m-%dT%H:%M:%SZ}",
                     d["published_at_utc"],
                 )
@@ -197,7 +215,7 @@ def validate(name: str) -> bool:
         if (
             spec["late_filing_check"]
             and d["is_filing"] == "true"
-            and shown.time() > LATE_FILING
+            and computed.astimezone(IST).time() > LATE_FILING
             and "22:55" not in d["notes"]
         ):
             problems.append((line, "filing broadcast after 22:55 IST, not noted"))
@@ -207,9 +225,9 @@ def validate(name: str) -> bool:
     for p in problems:
         print(f"    line {p[0]}: {p[1]}")
     print(f"  UTC disagreements: {len(disagree)}")
-    for line, stock, shown, computed, mine in disagree:
-        print(f"    line {line} {stock}: shown {shown!r} -> {computed}, yours {mine}")
-    print(f"  not recomputable from shown_time (listed, not counted): {len(skipped)}")
+    for line, stock, basis, computed, mine in disagree:
+        print(f"    line {line} {stock}: {basis} -> {computed}, yours {mine}")
+    print(f"  not recomputable (relative only; listed, not counted): {len(skipped)}")
     for line, stock, why in skipped:
         print(f"    line {line} {stock}: {why}")
     return not problems and not disagree
